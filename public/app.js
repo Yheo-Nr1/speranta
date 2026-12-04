@@ -28,7 +28,7 @@ import {
 const VISION_INVOICE_ENDPOINT = "/api/scan-invoice";
 
 let isAdmin = false;
-let currentUserName = "Veronica";
+let currentUserName = "Vrenocica ";
 let allProvizii = [];
 let shoppingItems = [];
 let pantryCategory = "Toate produsele";
@@ -259,24 +259,6 @@ function guessCategory(name) {
   return "Legume & fructe";
 }
 
-function guessUnitByFood(name) {
-  const n = normalizeFoodKey(name);
-  if (
-    n.includes("lapte") ||
-    n.includes("ulei") ||
-    n.includes("apa") ||
-    n.includes("smant") ||
-    n.includes("suc") ||
-    n.includes("otet")
-  ) {
-    return "L";
-  }
-  if (n.includes("ou") || n.includes("paine") || n.includes("chifl") || n.includes("conserv")) {
-    return "buc";
-  }
-  return "kg";
-}
-
 function getEntryDate(item) {
   if (!item?.data_intrare) return new Date();
   if (typeof item.data_intrare.toDate === "function") return item.data_intrare.toDate();
@@ -471,7 +453,7 @@ async function resolveUserRole(user) {
   return {
     isAdmin: fallbackAdmin,
     displayName: fallbackAdmin
-      ? "Veronica"
+      ? "Vrenocica"
       : userEmail.startsWith("vlad@")
       ? "Vlad (Cumpărături)"
       : user.email || "Utilizator"
@@ -496,6 +478,9 @@ onAuthStateChanged(auth, async (user) => {
   isAdmin = roleInfo.isAdmin;
   currentUserName = roleInfo.displayName;
 
+  const respInput = document.getElementById("use-responsible-input");
+  if (respInput) respInput.value = currentUserName;
+
   if (isAdmin) {
     document.querySelectorAll(".admin-only").forEach((el) => {
       el.classList.remove("hidden");
@@ -519,6 +504,7 @@ onAuthStateChanged(auth, async (user) => {
   const firstName = currentUserName.split(" ")[0] || "Salut";
   const initials = currentUserName
     .split(" ")
+    .filter(Boolean)
     .map((p) => p[0])
     .join("")
     .slice(0, 2)
@@ -534,7 +520,9 @@ onAuthStateChanged(auth, async (user) => {
   if (sidebarName) sidebarName.textContent = currentUserName;
   if (sidebarRole) sidebarRole.textContent = isAdmin ? "Manager · acces complet" : "Cumpărături";
   if (sidebarInitials) sidebarInitials.textContent = initials || "SP";
-  if (currentDate) currentDate.textContent = new Intl.DateTimeFormat("ro-RO", { weekday: "long", day: "numeric", month: "long" }).format(new Date());
+  if (currentDate) {
+    currentDate.textContent = new Intl.DateTimeFormat("ro-RO", { weekday: "long", day: "numeric", month: "long" }).format(new Date());
+  }
 
   await loadSavedMenu10Days();
   renderDashboardMenu();
@@ -689,7 +677,7 @@ function startRealtimeListeners() {
     }
   }
 
-  // Share menu updates and reference dates live across signed-in devices.
+  // Sincronizare meniu în timp real între dispozitive
   try {
     unsubMenuSettings = onSnapshot(
       doc(db, "setari_aplicatie", "meniu_10_zile"),
@@ -703,6 +691,10 @@ function startRealtimeListeners() {
             refDay: data.refDay || menu10DaysConfig.refDay,
             days: data.days
           };
+          const refDateEl = document.getElementById("menu-ref-date");
+          const refDayEl = document.getElementById("menu-ref-day");
+          if (refDateEl) refDateEl.value = menu10DaysConfig.refDate;
+          if (refDayEl) refDayEl.value = String(menu10DaysConfig.refDay);
           updateKnownProductsDatalist();
           window.renderMenu10Days();
           renderDashboardMenu();
@@ -746,6 +738,48 @@ function renderUsageHistory(rows) {
     </div>`;
   }).join("");
 }
+
+// --- ȘTERGERE TOTALĂ ISTORIC (PERIOADA DE PROBĂ) ---
+window.clearAllTraceabilityHistory = async () => {
+  if (!isAdmin) {
+    return window.showNotice("Doar Managerul poate șterge istoricul.", "error");
+  }
+
+  const firstConfirm = window.confirm(
+    "PERIOADA DE PROBĂ: Sigur vrei să ștergi TOATE înregistrările din jurnalul de trasabilitate (intrări și ieșiri)?"
+  );
+  if (!firstConfirm) return;
+
+  const secondConfirm = window.confirm(
+    "Confirmare finală: Acțiunea va șterge definitiv tot istoricul din baza de date. Continui?"
+  );
+  if (!secondConfirm) return;
+
+  try {
+    const snap = await getDocs(collection(db, "jurnal_trasabilitate"));
+    if (snap.empty) {
+      return window.showNotice("Istoricul este deja gol.", "info");
+    }
+
+    const docsList = snap.docs;
+    for (let i = 0; i < docsList.length; i += 400) {
+      const batch = writeBatch(db);
+      docsList.slice(i, i + 400).forEach((d) => batch.delete(d.ref));
+      await batch.commit();
+    }
+
+    currentReportRows = [];
+    renderUsageHistory([]);
+    const tbody = document.getElementById("ansa-table-body");
+    const summaryEl = document.getElementById("ansa-summary-text");
+    if (tbody) tbody.innerHTML = '<tr><td colspan="6" class="py-12 text-center text-sm text-slate-300">Istoricul a fost șters.</td></tr>';
+    if (summaryEl) summaryEl.textContent = "0 operațiuni înregistrate";
+
+    window.showNotice(`Au fost șterse ${docsList.length} înregistrări din istoric.`, "success");
+  } catch (err) {
+    window.showNotice(getFriendlyFirebaseError(err, "Nu s-a putut șterge istoricul."), "error");
+  }
+};
 
 // --- GRUPARE PRODUSE PE CHEIE NORMALIZATĂ (FIFO) ---
 function getGroupedPantryProducts(itemsList) {
@@ -1117,7 +1151,13 @@ document.getElementById("usage-step-quantity")?.addEventListener("submit", async
   const notes = document.getElementById("use-notes-input")?.value.trim() || "";
 
   const grouped = getGroupedPantryProducts(allProvizii).get(key);
-  if (!grouped || !Number.isFinite(usedQty) || usedQty <= 0 || (grouped.unit === "buc" && !Number.isInteger(usedQty)) || usedQty > grouped.amount + 0.0001) {
+  if (
+    !grouped ||
+    !Number.isFinite(usedQty) ||
+    usedQty <= 0 ||
+    (grouped.unit === "buc" && !Number.isInteger(usedQty)) ||
+    usedQty > grouped.amount + 0.0001
+  ) {
     return window.showNotice("Introdu o cantitate validă în limita stocului disponibil.", "error");
   }
 
@@ -1129,8 +1169,10 @@ document.getElementById("usage-step-quantity")?.addEventListener("submit", async
     const reasonFinal = notes ? `${reason} (${notes})` : reason;
     await runTransaction(db, async (transaction) => {
       const snapshots = await Promise.all(lotRefs.map((ref) => transaction.get(ref)));
-      const currentAvailable = snapshots.reduce((total, snapshot) =>
-        total + (snapshot.exists() ? Number(snapshot.data().cantitate_ramasa || 0) : 0), 0);
+      const currentAvailable = snapshots.reduce(
+        (total, snapshot) => total + (snapshot.exists() ? Number(snapshot.data().cantitate_ramasa || 0) : 0),
+        0
+      );
       if (currentAvailable + 0.0001 < usedQty) {
         throw new Error("Stocul s-a schimbat în altă sesiune. Actualizează și înregistrează din nou cantitatea disponibilă.");
       }
@@ -1170,7 +1212,7 @@ document.getElementById("usage-step-quantity")?.addEventListener("submit", async
   }
 });
 
-// --- FACTURĂ: PARSER METRO ÎMBUNĂTĂȚIT + ADUNARE PRODUSE IDENTICE ---
+// --- FACTURĂ: PARSER METRO + DEDUPLICARE STRICTĂ ---
 function fileToBase64(file) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -1212,7 +1254,7 @@ function detectMetroHeader(fullText) {
 
 function parseInvoiceText(text) {
   detectMetroHeader(text);
-  return parseMetroInvoiceText(text);
+  return mergeDuplicateInvoiceItems(parseMetroInvoiceText(text));
 }
 
 function normalizeInvoiceDate(value) {
@@ -1360,7 +1402,6 @@ window.scanInvoiceImage = async (inputEl) => {
   if (previewCaption) previewCaption.textContent = `${file.name} · ${(file.size / 1024).toFixed(0)} KB · verifică produsele înainte de salvare`;
   previewWrap?.classList.remove("hidden");
 
-  // Never let rows from a previous invoice be saved against a new image.
   window.extractedInvoiceItems = [{ nume: "", cantitate: 1, unitate: "kg" }];
   window.renderExtractedInvoiceItems();
 
@@ -1385,9 +1426,9 @@ window.scanInvoiceImage = async (inputEl) => {
 
     const multimodalItems = await scanInvoiceWithMultimodalApi(file, setProgress);
     if (Array.isArray(multimodalItems) && multimodalItems.length > 0) {
-      window.extractedInvoiceItems = multimodalItems;
+      window.extractedInvoiceItems = mergeDuplicateInvoiceItems(multimodalItems);
       window.renderExtractedInvoiceItems();
-      window.showNotice(`Detectate ${multimodalItems.length} produse (cu dublurile adunate)!`, "success");
+      window.showNotice(`Detectate ${window.extractedInvoiceItems.length} produse unice!`, "success");
       return;
     }
 
@@ -1416,13 +1457,13 @@ window.scanInvoiceImage = async (inputEl) => {
     const parsedFull = parseInvoiceText(textFull);
     const parsedCrop = textCrop ? parseInvoiceText(textCrop) : [];
 
-    const combined = mergeOcrPasses(parsedFull, parsedCrop);
+    const combined = mergeDuplicateInvoiceItems(mergeOcrPasses(parsedFull, parsedCrop));
 
     if (combined.length > 0) {
       window.extractedInvoiceItems = combined;
       window.renderExtractedInvoiceItems();
       setProgress(`Detectate ${combined.length} produse unice · verifică și confirmă`, 100);
-      window.showNotice(`S-au extras ${combined.length} produse din factură (dublurile au fost adunate)!`, "success");
+      window.showNotice(`S-au extras ${combined.length} produse unice din factură!`, "success");
     } else {
       if (!Array.isArray(window.extractedInvoiceItems) || !window.extractedInvoiceItems.length) {
         window.extractedInvoiceItems = [{ nume: "", cantitate: 1, unitate: "kg" }];
@@ -1572,7 +1613,6 @@ window.saveInvoiceToPantry = async () => {
         nr_factura: invNumber,
         responsabil: currentUserName
       });
-
     }
     await batch.commit();
     savedCount = valid.length;
@@ -1596,7 +1636,7 @@ window.saveInvoiceToPantry = async () => {
 
     window.switchTab("camara");
     window.showNotice(
-      `Toate cele ${savedCount} produse (cu dublurile adunate) au intrat în cămară și în ANSA!`,
+      `Toate cele ${savedCount} produse unice au intrat în cămară și în ANSA!`,
       "success"
     );
   } catch (err) {
@@ -1618,7 +1658,7 @@ window.saveInvoiceToPantry = async () => {
 
 window.renderExtractedInvoiceItems();
 
-// --- CUMPĂRĂTURI ---
+// --- CUMPĂRĂTURI (TĂIERE DOAR PE TEXT/PRODUS + EXPORT IMAGINE PNG) ---
 document.getElementById("add-shopping-form")?.addEventListener("submit", async (e) => {
   e.preventDefault();
   const nameInput = document.getElementById("shop-item-name");
@@ -1632,7 +1672,7 @@ document.getElementById("add-shopping-form")?.addEventListener("submit", async (
 
   try {
     const existingPending = shoppingItems.find(
-      (s) => !s.cumparat && normalizeFoodKey(s.nume) === normalizeFoodKey(name) && s.unitate === unit
+      (s) => !s.cumparat && !s.taiat && normalizeFoodKey(s.nume) === normalizeFoodKey(name) && s.unitate === unit
     );
 
     if (existingPending) {
@@ -1646,6 +1686,7 @@ document.getElementById("add-shopping-form")?.addEventListener("submit", async (
         cantitate: Number(qty.toFixed(2)),
         unitate: unit,
         cumparat: false,
+        taiat: false,
         creat_de: currentUserName
       });
       window.showNotice(`„${name}” a fost adăugat pe listă.`, "success");
@@ -1664,11 +1705,12 @@ function renderShoppingList() {
   const clearBoughtBtn = document.getElementById("clear-bought-btn");
   if (!box) return;
 
-  const doneCount = shoppingItems.filter((s) => Boolean(s.cumparat)).length;
+  const doneCount = shoppingItems.filter((s) => Boolean(s.cumparat || s.taiat)).length;
+  const remainingCount = shoppingItems.filter((s) => !Boolean(s.cumparat || s.taiat)).length;
   const pantryShoppingStat = document.getElementById("stat-shopping-count");
-  if (pantryShoppingStat) pantryShoppingStat.textContent = String(shoppingItems.length - doneCount);
+  if (pantryShoppingStat) pantryShoppingStat.textContent = String(remainingCount);
   if (summaryEl) {
-    summaryEl.textContent = `${doneCount} din ${shoppingItems.length} produse cumpărate`;
+    summaryEl.textContent = `${doneCount} din ${shoppingItems.length} produse bifate / tăiate`;
   }
   if (clearBoughtBtn) {
     clearBoughtBtn.classList.toggle("hidden", !isAdmin || doneCount === 0);
@@ -1676,24 +1718,50 @@ function renderShoppingList() {
 
   box.innerHTML = "";
   if (!shoppingItems.length) {
-    box.innerHTML = '<div class="py-6 text-center text-sm text-slate-400">Lista de cumpărături este goală.</div>';
+    box.innerHTML = '<div class="py-10 text-center text-sm text-slate-400">Lista de cumpărături este goală. Adaugă un produs mai jos.</div>';
     return;
   }
 
-  const sorted = [...shoppingItems].sort((a, b) => Number(Boolean(a.cumparat)) - Number(Boolean(b.cumparat)));
+  const sorted = [...shoppingItems].sort((a, b) => Number(Boolean(a.taiat)) - Number(Boolean(b.taiat)));
 
   sorted.forEach((item) => {
     const isChecked = Boolean(item.cumparat);
+    const isStruck = Boolean(item.taiat);
+    const safeId = escapeHtml(item.id);
     box.innerHTML += `
-      <div class="flex min-h-20 items-center justify-between gap-4 py-2">
-        <label class="flex flex-1 cursor-pointer items-center gap-4 min-w-0">
-          <input type="checkbox" ${isChecked ? "checked" : ""} onchange="toggleBought('${escapeHtml(item.id)}', this.checked)"
-            class="h-6 w-6 accent-orange-500" />
-          <span class="flex-1 text-sm ${isChecked ? "text-slate-400 line-through" : "text-white"} truncate">${escapeHtml(item.nume)}</span>
-        </label>
-        <div class="flex items-center gap-2 shrink-0">
-          <span class="rounded-lg bg-slate-800 px-3 py-2 text-sm">${Number(item.cantitate)} ${escapeHtml(item.unitate)}</span>
-          ${isAdmin ? `<button type="button" onclick="deleteShopItem('${escapeHtml(item.id)}')" class="px-2 text-slate-400 hover:text-red-300">✕</button>` : ""}
+      <div class="my-2 flex min-h-16 items-center justify-between gap-3 rounded-2xl border ${
+        isStruck ? "border-slate-800 bg-[#0b1320]/70" : "border-white/[.07] bg-[#0e1828]"
+      } px-4 py-3 transition hover:border-orange-500/30">
+        <div class="flex min-w-0 flex-1 items-center gap-3">
+          <input
+            type="checkbox"
+            aria-label="Bifează ${escapeHtml(item.nume)}"
+            ${isChecked ? "checked" : ""}
+            onchange="toggleBought('${safeId}', this.checked)"
+            class="h-6 w-6 shrink-0 cursor-pointer accent-orange-500"
+          />
+          <button
+            type="button"
+            onclick="toggleStrikeItem('${safeId}', ${!isStruck})"
+            class="min-w-0 flex-1 cursor-pointer text-left"
+          >
+            <span class="block truncate text-sm font-medium ${
+              isStruck ? "text-slate-400 line-through" : "text-white"
+            }">${escapeHtml(item.nume)}</span>
+            <span class="mt-0.5 block text-[11px] text-slate-400">
+              ${isStruck ? "Apasă pe produs pentru a scoate tăierea" : "Apasă pe produs pentru a-l tăia"}
+            </span>
+          </button>
+        </div>
+        <div class="flex shrink-0 items-center gap-2">
+          <span class="rounded-xl border border-white/[.07] bg-slate-800/90 px-3 py-1.5 text-xs font-semibold text-orange-200">
+            ${Number(item.cantitate)} ${escapeHtml(item.unitate)}
+          </span>
+          ${
+            isAdmin
+              ? `<button type="button" onclick="deleteShopItem('${safeId}')" aria-label="Șterge" class="rounded-lg px-2 py-1 text-slate-400 hover:bg-red-500/10 hover:text-red-300">✕</button>`
+              : ""
+          }
         </div>
       </div>
     `;
@@ -1703,6 +1771,14 @@ function renderShoppingList() {
 window.toggleBought = async (id, checked) => {
   try {
     await updateDoc(doc(db, "lista_cumparaturi", id), { cumparat: Boolean(checked) });
+  } catch (err) {
+    window.showNotice(getFriendlyFirebaseError(err), "error");
+  }
+};
+
+window.toggleStrikeItem = async (id, nextStruck) => {
+  try {
+    await updateDoc(doc(db, "lista_cumparaturi", id), { taiat: Boolean(nextStruck) });
   } catch (err) {
     window.showNotice(getFriendlyFirebaseError(err), "error");
   }
@@ -1719,19 +1795,207 @@ window.deleteShopItem = async (id) => {
 
 window.clearBoughtItems = async () => {
   if (!isAdmin) return;
-  const bought = shoppingItems.filter((s) => Boolean(s.cumparat));
+  const bought = shoppingItems.filter((s) => Boolean(s.cumparat || s.taiat));
   if (!bought.length) return;
   try {
     const batch = writeBatch(db);
     bought.forEach((item) => batch.delete(doc(db, "lista_cumparaturi", item.id)));
     await batch.commit();
-    window.showNotice(`Au fost eliminate ${bought.length} produse cumpărate.`, "success");
+    window.showNotice(`Au fost eliminate ${bought.length} produse bifate / tăiate.`, "success");
   } catch (err) {
     window.showNotice(getFriendlyFirebaseError(err), "error");
   }
 };
 
-// --- MENIU 10 ZILE (SINCRONIZAT ÎN FIRESTORE) ---
+window.exportShoppingListAsImage = () => {
+  if (!shoppingItems.length) {
+    return window.showNotice("Lista de cumpărături este goală.", "info");
+  }
+
+  const rows = [...shoppingItems].sort((a, b) => Number(Boolean(a.taiat)) - Number(Boolean(b.taiat)));
+  const width = 760;
+  const rowHeight = 54;
+  const headerHeight = 135;
+  const footerHeight = 65;
+  const height = headerHeight + rows.length * rowHeight + footerHeight;
+
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return window.showNotice("Nu s-a putut genera imaginea.", "error");
+
+  ctx.fillStyle = "#0b111d";
+  ctx.fillRect(0, 0, width, height);
+
+  ctx.fillStyle = "#f97316";
+  ctx.fillRect(0, 0, width, 6);
+
+  ctx.fillStyle = "#ffffff";
+  ctx.font = "bold 28px Inter, Arial, sans-serif";
+  ctx.fillText("Depozit Speranța — Listă de cumpărături", 36, 56);
+
+  ctx.fillStyle = "#94a3b8";
+  ctx.font = "15px Inter, Arial, sans-serif";
+  ctx.fillText(
+    `Generat la ${new Date().toLocaleDateString("ro-RO")} · ${rows.length} produse`,
+    36,
+    88
+  );
+
+  rows.forEach((item, idx) => {
+    const y = headerHeight + idx * rowHeight;
+    const struck = Boolean(item.taiat);
+
+    ctx.fillStyle = idx % 2 === 0 ? "#131d2e" : "#0f1726";
+    ctx.fillRect(32, y, width - 64, rowHeight - 8);
+
+    ctx.fillStyle = struck ? "#64748b" : "#f8fafc";
+    ctx.font = "600 18px Inter, Arial, sans-serif";
+    const title = `${idx + 1}. ${String(item.nume || "")}`;
+    const textX = 52;
+    const textY = y + 29;
+    ctx.fillText(title, textX, textY);
+
+    if (struck) {
+      const textWidth = ctx.measureText(title).width;
+      ctx.strokeStyle = "#fb923c";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(textX, textY - 6);
+      ctx.lineTo(textX + textWidth, textY - 6);
+      ctx.stroke();
+    }
+
+    ctx.fillStyle = struck ? "#94a3b8" : "#fdba74";
+    ctx.font = "bold 17px Inter, Arial, sans-serif";
+    ctx.textAlign = "right";
+    ctx.fillText(`${Number(item.cantitate)} ${String(item.unitate || "")}`, width - 52, textY);
+    ctx.textAlign = "left";
+  });
+
+  ctx.fillStyle = "#64748b";
+  ctx.font = "13px Inter, Arial, sans-serif";
+  ctx.fillText("Gestiune & Trasabilitate · Depozit Speranța", 36, height - 24);
+
+  const link = document.createElement("a");
+  link.download = `Lista_Cumparaturi_Speranta_${localDateInputValue()}.png`;
+  link.href = canvas.toDataURL("image/png");
+  link.click();
+
+  window.showNotice("Lista de cumpărături a fost exportată ca imagine PNG!", "success");
+};
+
+// --- MENIU 10 ZILE (IMPORT EXCEL + SINCRONIZAT ÎN TIMP REAL) ---
+window.handleMenuExcelUpload = async (inputEl) => {
+  const file = inputEl?.files?.[0];
+  if (!file) return;
+  if (!isAdmin) {
+    inputEl.value = "";
+    return window.showNotice("Doar Managerul poate importa meniul.", "error");
+  }
+  if (!window.XLSX) {
+    inputEl.value = "";
+    return window.showNotice("Biblioteca Excel nu s-a încărcat încă.", "error");
+  }
+
+  try {
+    const buffer = await file.arrayBuffer();
+    const workbook = window.XLSX.read(buffer, { type: "array" });
+    const firstSheetName = workbook.SheetNames[0];
+    const sheet = workbook.Sheets[firstSheetName];
+    const rows = window.XLSX.utils.sheet_to_json(sheet, { defval: "" });
+
+    if (!Array.isArray(rows) || !rows.length) {
+      throw new Error("Fișierul Excel este gol sau nu are rânduri valide.");
+    }
+
+    const updatedDays = DEFAULT_MENU_10_DAYS.map((d) => ({
+      dayNum: d.dayNum,
+      meal: d.meal,
+      items: []
+    }));
+
+    let importedRowsCount = 0;
+
+    for (const row of rows) {
+      const entries = Object.entries(row);
+      const getVal = (...keys) => {
+        for (const k of keys) {
+          const found = entries.find(([col]) => col.trim().toLowerCase() === k.toLowerCase());
+          if (found && String(found[1]).trim() !== "") return String(found[1]).trim();
+        }
+        return "";
+      };
+
+      const rawDay = getVal("ziua", "zi", "day", "daynum", "ziua din meniu");
+      const dayMatch = rawDay.match(/(\d{1,2})/);
+      const dayNum = dayMatch ? Math.min(10, Math.max(1, parseInt(dayMatch[1], 10))) : null;
+      if (!dayNum) continue;
+
+      const idx = dayNum - 1;
+      const mealName = getVal("preparat", "masa", "meniu", "meal", "felul");
+      if (mealName) {
+        updatedDays[idx].meal = mealName;
+      }
+
+      const ingName = getVal("ingredient", "produs", "aliment", "item", "name");
+      const rawQty = getVal("cantitate", "qty", "cant", "gramaj");
+      const rawUnit = getVal("unitate", "unit", "um").toLowerCase();
+
+      if (ingName) {
+        const qtyNum = parseQuantity(rawQty);
+        const unitNorm =
+          rawUnit === "l" || rawUnit === "litru" || rawUnit === "litri"
+            ? "L"
+            : rawUnit === "buc" || rawUnit === "bucati" || rawUnit === "bucăți"
+            ? "buc"
+            : "kg";
+
+        updatedDays[idx].items.push({
+          name: ingName,
+          qty40: Number.isFinite(qtyNum) && qtyNum > 0 ? Number(qtyNum.toFixed(3)) : 1,
+          unit: unitNorm
+        });
+        importedRowsCount++;
+      }
+    }
+
+    if (importedRowsCount === 0) {
+      throw new Error("Nu am găsit coloanele Ziua / Ingredient / Cantitate. Verifică antetul din Excel.");
+    }
+
+    updatedDays.forEach((d, i) => {
+      if (!d.items.length) {
+        d.items = DEFAULT_MENU_10_DAYS[i].items.map((it) => ({ ...it }));
+      }
+    });
+
+    const nextConfig = {
+      refDate: menu10DaysConfig.refDate,
+      refDay: menu10DaysConfig.refDay,
+      days: updatedDays,
+      updatedAt: Timestamp.now()
+    };
+
+    menu10DaysConfig = {
+      refDate: nextConfig.refDate,
+      refDay: nextConfig.refDay,
+      days: nextConfig.days
+    };
+
+    await setDoc(doc(db, "setari_aplicatie", "meniu_10_zile"), nextConfig, { merge: true });
+    updateKnownProductsDatalist();
+    window.renderMenu10Days();
+    renderDashboardMenu();
+    window.showNotice(`Meniul din Excel (${importedRowsCount} ingrediente) a fost sincronizat în timp real!`, "success");
+  } catch (err) {
+    window.showNotice(getFriendlyFirebaseError(err, "Eroare la importul meniului din Excel."), "error");
+  } finally {
+    inputEl.value = "";
+  }
+};
+
 async function prepareMenuPhoto(file) {
   const objectUrl = URL.createObjectURL(file);
   try {
@@ -2108,6 +2372,7 @@ window.genereazaNextWeekDinMeniu10Zile = async () => {
             cantitate: deficit,
             unitate: req.unit,
             cumparat: false,
+            taiat: false,
             creat_de: "NextWeek (40 porții)"
           });
           addedCount++;

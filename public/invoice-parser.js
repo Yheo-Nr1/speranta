@@ -1,28 +1,43 @@
 function normalizeKey(name) {
-  return String(name || "")
+  let n = String(name || "")
     .trim()
     .toLowerCase()
     .normalize("NFD")
     .replace(/[\u0300-\u036f]/g, "")
+    .replace(/\b\d+(?:[.,]\d+)?\s*(?:kg|g|gr|ml|l|buc|pcs|pack|set)\b/gi, " ")
     .replace(/[^\p{L}\p{N}]+/gu, " ")
     .replace(/\s+/g, " ")
     .trim();
+
+  // Singularizare de bază pentru a prinde dubluri gen "Rosie" / "Rosii", "Cartof" / "Cartofi", "Ou" / "Oua"
+  n = n
+    .split(" ")
+    .map((word) => {
+      if (word.length > 4 && word.endsWith("i")) return word.slice(0, -1);
+      if (word.length > 3 && word.endsWith("e")) return word.slice(0, -1);
+      if (word.endsWith("a") && word.length > 2) return word.slice(0, -1);
+      return word;
+    })
+    .join(" ");
+
+  return n.trim();
 }
 
 function guessUnit(name) {
   const n = normalizeKey(name);
-  if (/\b(?:lapte|ulei|apa|smantana|smant|suc|otet|chefir|iaurt)\b/.test(n)) return "L";
-  if (/\b(?:ou|oua|ouă|paine|chifla|chifl|conserva|conserv|borcan)\b/.test(n)) return "buc";
+  if (/\b(?:lapt|ule|ap|smantan|smant|suc|otet|chefir|iaurt)\b/.test(n)) return "L";
+  if (/\b(?:ou|pain|chifl|conserv|borcan)\b/.test(n)) return "buc";
   return "kg";
 }
 
 export function cleanMetroProductName(raw) {
   let name = String(raw || "")
-    .replace(/^[\s✓✔√|]+/u, "")
+    .replace(/^[\s✓✔√|•·*-]+/u, "")
     .replace(/^(?:VO?\s+|[vVyY](?=\s|\d|VARZA\b|ARDEI\b|PULPA\b|OUA\b|BRANZA\b|CASTRAVETI\b|LAMAIE\b))/iu, "")
     .replace(/^(?:RJ\s*\d{3,}|V5\s*0?G|5\s+0G)\s*/iu, "")
     .replace(/^(?:M\s*\d{1,2}|\d{1,4}(?:[.,]\d+)?\s*(?:G|GR|KG|ML|L))\s+/iu, "")
     .replace(/^10\s+(?=OUA\b|OUĂ\b)/iu, "")
+    .replace(/\s+(?:kg|g|gr|ml|l|buc)\s*$/i, "")
     .replace(/[~|•·_=]+/g, " ")
     .replace(/[.,;:\s]+$/g, "")
     .replace(/\s{2,}/g, " ")
@@ -51,8 +66,16 @@ export function mergeDuplicateInvoiceItems(itemsList) {
     if (!rawItem || typeof rawItem !== "object") continue;
     const sourceName = rawItem.nume || rawItem.name || rawItem.productName || "";
     const cleanedName = cleanMetroProductName(sourceName) || String(sourceName).trim();
-    const qty = parseFloat(String(rawItem.cantitate ?? rawItem.qty ?? rawItem.quantity ?? "").replace(",", "."));
-    const rawUnit = String(rawItem.unitate ?? rawItem.unit ?? "").trim().toLowerCase();
+    let qty = parseFloat(String(rawItem.cantitate ?? rawItem.qty ?? rawItem.quantity ?? "").replace(",", "."));
+    let rawUnit = String(rawItem.unitate ?? rawItem.unit ?? "").trim().toLowerCase();
+
+    if (["g", "gr", "gram", "grams"].includes(rawUnit)) {
+      qty = qty / 1000;
+      rawUnit = "kg";
+    } else if (["ml", "milliliter", "milliliters"].includes(rawUnit)) {
+      qty = qty / 1000;
+      rawUnit = "l";
+    }
 
     const unit = ["kg", "kilogram", "kilograms"].includes(rawUnit)
       ? "kg"
@@ -64,12 +87,29 @@ export function mergeDuplicateInvoiceItems(itemsList) {
 
     if (!cleanedName || !Number.isFinite(qty) || qty <= 0) continue;
 
-    const key = `${normalizeKey(cleanedName)}|${unit}`;
-    if (merged.has(key)) {
-      const existing = merged.get(key);
+    // Căutăm o cheie existentă identică sau foarte apropiată (același produs + aceeași unitate)
+    const baseKey = normalizeKey(cleanedName);
+    let matchedKey = null;
+    for (const [existingKey, existingObj] of merged.entries()) {
+      const [exNorm, exUnit] = existingKey.split("|");
+      if (exUnit !== unit) continue;
+      if (
+        exNorm === baseKey ||
+        (exNorm.length >= 4 && baseKey.length >= 4 && (exNorm.includes(baseKey) || baseKey.includes(exNorm)))
+      ) {
+        matchedKey = existingKey;
+        if (cleanedName.length > existingObj.nume.length) {
+          existingObj.nume = cleanedName;
+        }
+        break;
+      }
+    }
+
+    if (matchedKey) {
+      const existing = merged.get(matchedKey);
       existing.cantitate = Number((existing.cantitate + qty).toFixed(3));
     } else {
-      merged.set(key, { nume: cleanedName, cantitate: Number(qty.toFixed(3)), unitate: unit });
+      merged.set(`${baseKey}|${unit}`, { nume: cleanedName, cantitate: Number(qty.toFixed(3)), unitate: unit });
     }
   }
   return Array.from(merged.values());
@@ -143,12 +183,6 @@ export function parseMetroInvoiceText(rawText) {
 }
 
 export function mergeOcrPasses(fullPageItems, tableCropItems) {
-  const merged = new Map();
-  for (const item of [...(fullPageItems || []), ...(tableCropItems || [])]) {
-    const key = `${normalizeKey(item.nume)}|${item.unitate}`;
-    const existing = merged.get(key);
-    if (!existing) merged.set(key, { ...item });
-    else existing.cantitate = Math.max(Number(existing.cantitate) || 0, Number(item.cantitate) || 0);
-  }
-  return Array.from(merged.values());
+  // Combinăm și rulăm prin mergeDuplicateInvoiceItems ca să nu apară același produs de două ori
+  return mergeDuplicateInvoiceItems([...(fullPageItems || []), ...(tableCropItems || [])]);
 }
