@@ -471,7 +471,7 @@ async function resolveUserRole(user) {
   return {
     isAdmin: fallbackAdmin,
     displayName: fallbackAdmin
-      ? "Ana Munteanu"
+      ? "Veronica"
       : userEmail.startsWith("vlad@")
       ? "Vlad (Cumpărături)"
       : user.email || "Utilizator"
