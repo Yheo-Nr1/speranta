@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Depozit Speranța</string>
+    <string name="title_activity_main">Depozit Speranța</string>
+    <string name="package_name">md.speranta.depozit</string>
+    <string name="custom_url_scheme">md.speranta.depozit</string>
+</resources>
