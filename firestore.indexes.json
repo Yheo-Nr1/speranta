@@ -1,0 +1,13 @@
+{
+  "indexes": [
+    {
+      "collectionGroup": "jurnal_trasabilitate",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "tip_operatie", "order": "ASCENDING" },
+        { "fieldPath": "data_ora", "order": "DESCENDING" }
+      ]
+    }
+  ],
+  "fieldOverrides": []
+}

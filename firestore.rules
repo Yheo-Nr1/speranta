@@ -1,0 +1,40 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isManager() {
+      return signedIn() && (
+        request.auth.token.email.matches('^vero@.*$') ||
+        (exists(/databases/$(database)/documents/utilizatori/$(request.auth.uid)) &&
+          get(/databases/$(database)/documents/utilizatori/$(request.auth.uid)).data.rol in ['admin', 'manager'])
+      );
+    }
+
+    match /utilizatori/{userId} {
+      allow read: if signedIn() && request.auth.uid == userId;
+      allow write: if false;
+    }
+
+    match /provizii/{document=**} {
+      allow read, write: if isManager();
+    }
+    match /lista_cumparaturi/{document=**} {
+      allow read, create: if signedIn();
+      allow update: if isManager() ||
+        (signedIn() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['cumparat']));
+      allow delete: if isManager();
+    }
+    match /setari_aplicatie/{document=**} {
+      allow read: if signedIn();
+      allow write: if isManager();
+    }
+
+    match /jurnal_trasabilitate/{document=**} {
+      allow read, create: if isManager();
+      allow update, delete: if false;
+    }
+  }
+}

@@ -1,0 +1,25 @@
+{
+  "name": "Depozit Speranța - Gestiune & Trasabilitate Alimente",
+  "short_name": "Depozit Speranța",
+  "id": "/",
+  "start_url": "/index.html",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#090f1b",
+  "theme_color": "#090f1b",
+  "icons": [
+    {
+      "src": "/images/speranta-logo.jpg",
+      "sizes": "192x192",
+      "type": "image/jpeg",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/images/speranta-logo.jpg",
+      "sizes": "512x512",
+      "type": "image/jpeg",
+      "purpose": "any maskable"
+    }
+  ]
+}
