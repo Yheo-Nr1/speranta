@@ -7,6 +7,9 @@
     "node": "26.x"
   },
   "dependencies": {
+    "@capacitor/android": "^9.0.0",
+    "@capacitor/cli": "^9.0.0",
+    "@capacitor/core": "^9.0.0",
     "@google/genai": "^1.0.0"
   }
 }

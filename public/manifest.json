@@ -10,13 +10,13 @@
   "theme_color": "#090f1b",
   "icons": [
     {
-      "src": "/images/speranta-logo.jpg",
+      "src": "/download.jpg",
       "sizes": "192x192",
       "type": "image/jpeg",
-      "purpose": "any maskable"
+      "purpose": "any"
     },
     {
-      "src": "/images/speranta-logo.jpg",
+      "src": "/download.jpg",
       "sizes": "512x512",
       "type": "image/jpeg",
       "purpose": "any maskable"
