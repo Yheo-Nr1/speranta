@@ -28,7 +28,7 @@ import {
 const VISION_INVOICE_ENDPOINT = "/api/scan-invoice";
 
 let isAdmin = false;
-let currentUserName = "Ana Munteanu";
+let currentUserName = "Veronica";
 let allProvizii = [];
 let shoppingItems = [];
 let pantryCategory = "Toate produsele";
