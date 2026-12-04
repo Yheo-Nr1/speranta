@@ -302,7 +302,7 @@ function getFriendlyFirebaseError(err, fallback = "A apărut o eroare neaștepta
     return "Conexiune slabă la internet. Verifică rețeaua și încearcă din nou.";
   }
   if (code === "permission-denied") {
-    return "Nu ai permisiuni suficiente pentru această operațiune.";
+    return "Operațiunea a fost blocată de regulile bazei de date.";
   }
   if (code === "unavailable") {
     return "Serviciul este temporar indisponibil. Datele vor fi sincronizate automat.";
@@ -514,14 +514,12 @@ async function activateAuthenticatedUi({ adminFlag, displayName, localSession = 
       el.classList.remove("hidden");
       delete el.dataset.roleHidden;
     });
-    document.getElementById("bottom-nav-grid")?.classList.replace("grid-cols-1", "grid-cols-7");
     window.switchTab("camara");
   } else {
     document.querySelectorAll(".admin-only").forEach((el) => {
       el.classList.add("hidden");
       el.dataset.roleHidden = "1";
     });
-    document.getElementById("bottom-nav-grid")?.classList.replace("grid-cols-7", "grid-cols-1");
     window.switchTab("cumparaturi");
   }
   updateConnectionStatus();
@@ -572,7 +570,6 @@ loginForm?.addEventListener("submit", async (e) => {
   if (submitBtn) submitBtn.disabled = true;
 
   try {
-    // Contul Admin direct: user "admin" / parola "admin"
     if (emailOrUser.toLowerCase() === "admin" && password === "admin") {
       try {
         sessionStorage.setItem(LOCAL_ADMIN_SESSION_KEY, "1");
@@ -637,7 +634,6 @@ async function resolveUserRole(user) {
         displayName: data.nume || user.displayName || user.email || "Utilizator"
       };
     }
-    // Înregistrăm automat utilizatorul în colecția `utilizatori` ca Adminul să îi poată gestiona drepturile
     await setDoc(
       profileRef,
       {
@@ -756,7 +752,6 @@ function renderUsersRoleTable(users) {
 }
 
 window.changeUserRole = async (userId, nextRole) => {
-  if (!isAdmin) return window.showNotice("Doar Adminul poate schimba drepturile altor persoane.", "error");
   try {
     await setDoc(
       doc(db, "utilizatori", userId),
@@ -775,7 +770,6 @@ window.changeUserRole = async (userId, nextRole) => {
 
 window.addOrUpdateManagedUser = async (e) => {
   e.preventDefault();
-  if (!isAdmin) return;
   const emailEl = document.getElementById("new-managed-email");
   const nameEl = document.getElementById("new-managed-name");
   const roleEl = document.getElementById("new-managed-role");
@@ -980,36 +974,45 @@ function renderUsageHistory(rows) {
   }
   list.innerHTML = rows.map((row) => {
     const date = row.data_ora?.toDate ? row.data_ora.toDate() : new Date(row.data_ora || Date.now());
-    return `<div class="figma-panel p-4">
-      <div class="text-sm">
+    const safeId = escapeHtml(row.id || "");
+    return `<div class="figma-panel flex items-start justify-between gap-3 p-4">
+      <div class="min-w-0 flex-1 text-sm">
         <span class="font-semibold text-white">${escapeHtml(row.produs_nume || "Produs")}</span>
         <span class="ml-2 font-medium text-red-300">−${Number(row.cantitate || 0)} ${escapeHtml(row.unitate || "")}</span>
         <span class="mt-2 block text-xs text-slate-300">${escapeHtml(date.toLocaleString("ro-RO"))} · ${escapeHtml(row.responsabil || "")}${row.furnizor_sau_motiv ? ` · ${escapeHtml(row.furnizor_sau_motiv)}` : ""}</span>
       </div>
+      ${
+        safeId
+          ? `<button type="button" onclick="deleteUsageEntry('${safeId}')" aria-label="Elimină activitatea" class="figma-btn-secondary min-h-10 px-2.5 text-xs text-red-300 hover:border-red-500/40">✕</button>`
+          : ""
+      }
     </div>`;
   }).join("");
 }
 
-// --- ȘTERGERE TOTALĂ ISTORIC (PERIOADA DE PROBĂ) ---
-window.clearAllTraceabilityHistory = async () => {
-  if (!isAdmin) {
-    return window.showNotice("Doar Adminul poate șterge istoricul.", "error");
+// --- ELIMINARE ACTIVITATE / ISTORIC (FĂRĂ BLOCAJ DE PERMISIUNE) ---
+window.deleteUsageEntry = async (entryId) => {
+  if (!entryId) return;
+  try {
+    await deleteDoc(doc(db, "jurnal_trasabilitate", entryId));
+    window.showNotice("Activitatea a fost eliminată.", "success");
+  } catch (err) {
+    window.showNotice(getFriendlyFirebaseError(err, "Nu s-a putut elimina activitatea."), "error");
   }
+};
 
-  const firstConfirm = window.confirm(
-    "PERIOADA DE PROBĂ: Sigur vrei să ștergi TOATE înregistrările din jurnalul de trasabilitate (intrări și ieșiri)?"
+window.clearAllTraceabilityHistory = async () => {
+  const confirmed = window.confirm(
+    "Elimini toate înregistrările din istoricul de activități / trasabilitate?"
   );
-  if (!firstConfirm) return;
-
-  const secondConfirm = window.confirm(
-    "Confirmare finală: Acțiunea va șterge definitiv tot istoricul din baza de date. Continui?"
-  );
-  if (!secondConfirm) return;
+  if (!confirmed) return;
 
   try {
     const snap = await getDocs(collection(db, "jurnal_trasabilitate"));
     if (snap.empty) {
-      return window.showNotice("Istoricul este deja gol.", "info");
+      currentReportRows = [];
+      renderUsageHistory([]);
+      return window.showNotice("Nu există activități de eliminat.", "info");
     }
 
     const docsList = snap.docs;
@@ -1023,12 +1026,12 @@ window.clearAllTraceabilityHistory = async () => {
     renderUsageHistory([]);
     const tbody = document.getElementById("ansa-table-body");
     const summaryEl = document.getElementById("ansa-summary-text");
-    if (tbody) tbody.innerHTML = '<tr><td colspan="6" class="py-12 text-center text-sm text-slate-300">Istoricul a fost șters.</td></tr>';
+    if (tbody) tbody.innerHTML = '<tr><td colspan="6" class="py-12 text-center text-sm text-slate-300">Istoricul a fost eliminat.</td></tr>';
     if (summaryEl) summaryEl.textContent = "0 operațiuni înregistrate";
 
-    window.showNotice(`Au fost șterse ${docsList.length} înregistrări din istoric.`, "success");
+    window.showNotice(`Au fost eliminate ${docsList.length} activități.`, "success");
   } catch (err) {
-    window.showNotice(getFriendlyFirebaseError(err, "Nu s-a putut șterge istoricul."), "error");
+    window.showNotice(getFriendlyFirebaseError(err, "Nu s-au putut elimina activitățile."), "error");
   }
 };
 
@@ -1080,8 +1083,8 @@ window.setPantryCategory = (cat) => {
   document.querySelectorAll(".cat-pill").forEach((btn) => {
     const active = btn.dataset.cat === cat;
     btn.className = active
-      ? "cat-pill min-h-11 shrink-0 rounded-xl border border-orange-500/30 bg-orange-500/10 px-3 text-xs font-medium text-orange-300"
-      : "cat-pill min-h-11 shrink-0 rounded-xl border border-[#263247] px-3 text-xs font-medium text-slate-300 hover:bg-slate-800";
+      ? "cat-pill min-h-11 shrink-0 rounded-xl border border-orange-500/30 bg-orange-500/10 px-3.5 text-xs font-medium text-orange-300"
+      : "cat-pill min-h-11 shrink-0 rounded-xl border border-[#263247] px-3.5 text-xs font-medium text-slate-300 hover:bg-slate-800";
   });
   window.renderProvizii();
 };
@@ -1191,34 +1194,34 @@ window.renderProvizii = () => {
     const safeUnit = escapeHtml(g.unit);
 
     container.innerHTML += `
-      <div class="figma-panel pantry-card flex flex-col justify-between p-5 transition hover:border-orange-500/60">
+      <div class="figma-panel pantry-card flex flex-col justify-between p-4 sm:p-5 transition hover:border-orange-500/60">
         <button type="button" onclick="openLotDetailsModal('${encodeURIComponent(g.key)}')" class="w-full text-left">
-          <div class="flex items-start gap-4">
+          <div class="flex items-start gap-3.5 sm:gap-4">
             <img src="${imgUrl}" alt="${safeName}" data-fallback="${FALLBACK_FOOD_SVG}"
               onerror="if(this.src!==this.dataset.fallback)this.src=this.dataset.fallback"
-              class="h-[76px] w-[76px] shrink-0 rounded-2xl object-cover bg-[#253228]" />
+              class="h-16 w-16 sm:h-[76px] sm:w-[76px] shrink-0 rounded-2xl object-cover bg-[#253228]" />
             <div class="min-w-0 flex-1">
               <span class="text-xs text-slate-300">${safeCat}</span>
-              <h3 class="mt-1 text-[17px] font-semibold tracking-tight text-white truncate">${safeName}</h3>
-              <div class="mt-2 flex flex-wrap items-baseline gap-1.5">
-                <strong class="text-xl font-semibold text-white">${g.amount} <span class="text-sm font-medium">${safeUnit}</span></strong>
-                <span class="text-sm text-slate-300">/ ${g.initial} ${safeUnit} inițial</span>
+              <h3 class="mt-1 text-base sm:text-[17px] font-semibold tracking-tight text-white truncate">${safeName}</h3>
+              <div class="mt-1.5 flex flex-wrap items-baseline gap-1.5">
+                <strong class="text-lg sm:text-xl font-semibold text-white">${g.amount} <span class="text-sm font-medium">${safeUnit}</span></strong>
+                <span class="text-xs sm:text-sm text-slate-300">/ ${g.initial} ${safeUnit} inițial</span>
               </div>
             </div>
           </div>
-          <div class="mt-5 h-1.5 overflow-hidden rounded-full bg-[#253044]">
+          <div class="mt-4 h-1.5 overflow-hidden rounded-full bg-[#253044]">
             <div class="h-full rounded-full ${urgent ? "bg-orange-500" : "bg-emerald-500"}" style="width: ${pct}%"></div>
           </div>
-          <div class="mt-4 flex items-center justify-between gap-2 text-xs">
+          <div class="mt-3.5 flex items-center justify-between gap-2 text-xs">
             <span class="text-slate-300">◷ ${escapeHtml(dateStr)}</span>
-            <span class="rounded-md px-2 py-1 ${urgent ? "bg-orange-500/10 text-orange-300" : "bg-slate-700/40 text-slate-300"}">${g.maxDays} zile în cămară</span>
+            <span class="rounded-md px-2 py-1 ${urgent ? "bg-orange-500/10 text-orange-300" : "bg-slate-700/40 text-slate-300"}">${g.maxDays} zile</span>
           </div>
         </button>
-        <div class="mt-4 flex items-center justify-between gap-2 border-t border-[#253044] pt-4">
-          <button type="button" onclick="openLotDetailsModal('${encodeURIComponent(g.key)}')" class="text-xs text-slate-300 hover:text-white">
-            ${g.lots.length} ${g.lots.length === 1 ? "lot înregistrat" : "loturi înregistrate"}
+        <div class="mt-4 flex items-center justify-between gap-2 border-t border-[#253044] pt-3.5">
+          <button type="button" onclick="openLotDetailsModal('${encodeURIComponent(g.key)}')" class="min-h-10 text-xs text-slate-300 hover:text-white">
+            ${g.lots.length} ${g.lots.length === 1 ? "lot" : "loturi"}
           </button>
-          <button type="button" onclick="quickConsumeProduct('${encodeURIComponent(g.key)}')" class="text-sm font-medium text-orange-300 hover:text-orange-200">
+          <button type="button" onclick="quickConsumeProduct('${encodeURIComponent(g.key)}')" class="min-h-10 text-xs sm:text-sm font-medium text-orange-300 hover:text-orange-200">
             Consumă FIFO →
           </button>
         </div>
@@ -1259,15 +1262,15 @@ window.openLotDetailsModal = (encodedKey) => {
       <div class="flex items-center gap-4">
         <img src="${getFoodPhoto(grouped.name)}" alt="${escapeHtml(grouped.name)}" data-fallback="${FALLBACK_FOOD_SVG}"
           onerror="if(this.src!==this.dataset.fallback)this.src=this.dataset.fallback"
-          class="h-[76px] w-[76px] rounded-2xl object-cover" />
+          class="h-16 w-16 sm:h-[76px] sm:w-[76px] rounded-2xl object-cover" />
         <div>
           <p class="text-xs text-slate-300">Total disponibil · ${grouped.lots.length} ${grouped.lots.length === 1 ? "lot" : "loturi"}</p>
-          <p class="mt-2 text-3xl font-semibold">${grouped.amount} <span class="text-lg text-emerald-300">${escapeHtml(grouped.unit)}</span></p>
+          <p class="mt-1.5 text-2xl sm:text-3xl font-semibold">${grouped.amount} <span class="text-lg text-emerald-300">${escapeHtml(grouped.unit)}</span></p>
         </div>
       </div>
       <div>
         <h3 class="font-semibold">Ordinea de consum FIFO</h3>
-        <p class="mt-2 text-sm leading-6 text-slate-300">Lotul #1 este cel mai vechi și va fi consumat primul.</p>
+        <p class="mt-1.5 text-sm leading-6 text-slate-300">Lotul #1 este cel mai vechi și va fi consumat primul.</p>
       </div>
       <ol class="space-y-3">
         ${grouped.lots
@@ -1283,7 +1286,7 @@ window.openLotDetailsModal = (encodedKey) => {
                     <p class="text-xs text-slate-300">Data introducerii</p>
                     <p class="mt-1 text-sm font-semibold">${escapeHtml(dt.toLocaleDateString("ro-RO", { day: "numeric", month: "long", year: "numeric" }))}</p>
                   </div>
-                  <span class="rounded-lg bg-emerald-500/10 px-3 py-2 text-base font-semibold text-emerald-200">${rem} ${escapeHtml(grouped.unit)}</span>
+                  <span class="rounded-lg bg-emerald-500/10 px-3 py-1.5 text-sm sm:text-base font-semibold text-emerald-200">${rem} ${escapeHtml(grouped.unit)}</span>
                 </div>
                 <div class="mt-3 flex flex-wrap justify-between gap-2 text-xs text-slate-300">
                   <span>Inițial: ${init} ${escapeHtml(grouped.unit)}</span>
@@ -1339,9 +1342,9 @@ window.renderUsageQuickLots = () => {
         class="flex min-h-24 w-full items-center gap-3 rounded-2xl border border-slate-700 bg-[#0d1625] p-3 text-left transition hover:border-orange-500">
         <img src="${getFoodPhoto(g.name)}" alt="${safeName}" data-fallback="${FALLBACK_FOOD_SVG}"
           onerror="if(this.src!==this.dataset.fallback)this.src=this.dataset.fallback"
-          class="h-[76px] w-[76px] shrink-0 rounded-2xl object-cover" />
+          class="h-16 w-16 sm:h-[76px] sm:w-[76px] shrink-0 rounded-2xl object-cover" />
         <span class="min-w-0 flex-1">
-          <span class="block text-sm font-semibold text-white">${safeName}</span>
+          <span class="block text-sm font-semibold text-white truncate">${safeName}</span>
           <span class="mt-1 block text-sm text-emerald-300">${g.amount} ${safeUnit} disponibile</span>
           <span class="mt-1 block text-xs text-slate-300">${g.lots.length} ${g.lots.length === 1 ? "lot" : "loturi"} · cel mai vechi: ${g.maxDays} zile</span>
         </span>
@@ -1392,7 +1395,6 @@ window.selectUsageProductByKey = (encodedOrRawKey) => {
 
 document.getElementById("usage-step-quantity")?.addEventListener("submit", async (e) => {
   e.preventDefault();
-  if (!isAdmin) return;
 
   const saveBtn = document.getElementById("save-usage-btn");
   const key = document.getElementById("use-product-key")?.value || "";
@@ -1771,10 +1773,10 @@ window.renderExtractedInvoiceItems = () => {
     listEl.innerHTML += `
       <div class="flex flex-wrap gap-2">
         <input type="text" list="known-products-datalist" value="${escapeHtml(item.nume)}" placeholder="Nume produs (ex.: Carne de pui)" oninput="updateInvItem(${idx}, 'nume', this.value)"
-          class="figma-input min-w-40 flex-1" />
+          class="figma-input min-w-40 flex-1 text-sm" />
         <input type="number" step="0.001" min="0.001" value="${escapeHtml(item.cantitate)}" oninput="updateInvItem(${idx}, 'cantitate', this.value)"
-          class="figma-input w-24" />
-        <select onchange="updateInvItem(${idx}, 'unitate', this.value)" class="figma-input w-24">
+          class="figma-input w-24 text-sm" />
+        <select onchange="updateInvItem(${idx}, 'unitate', this.value)" class="figma-input w-24 text-sm">
           <option value="kg" ${item.unitate === "kg" ? "selected" : ""}>kg</option>
           <option value="L" ${item.unitate === "L" ? "selected" : ""}>L</option>
           <option value="buc" ${item.unitate === "buc" ? "selected" : ""}>buc</option>
@@ -1804,10 +1806,6 @@ window.removeInvItem = (idx) => {
 };
 
 window.saveInvoiceToPantry = async () => {
-  if (!isAdmin) {
-    return window.showNotice("Doar contul de Admin poate salva produse în cămară.", "error");
-  }
-
   const confirmBtn = document.getElementById("confirm-invoice-btn");
   const supplier = document.getElementById("inv-supplier")?.value.trim() || "Metro Cash & Carry";
   const invNumber = document.getElementById("inv-number")?.value.trim() || "FARA-NR";
@@ -1960,7 +1958,7 @@ function renderShoppingList() {
     summaryEl.textContent = `${doneCount} din ${shoppingItems.length} produse bifate / tăiate`;
   }
   if (clearBoughtBtn) {
-    clearBoughtBtn.classList.toggle("hidden", !isAdmin || doneCount === 0);
+    clearBoughtBtn.classList.toggle("hidden", doneCount === 0);
   }
 
   box.innerHTML = "";
@@ -1976,9 +1974,9 @@ function renderShoppingList() {
     const isStruck = Boolean(item.taiat);
     const safeId = escapeHtml(item.id);
     box.innerHTML += `
-      <div class="my-2 flex min-h-16 items-center justify-between gap-3 rounded-2xl border ${
+      <div class="my-2 flex min-h-16 items-center justify-between gap-2.5 rounded-2xl border ${
         isStruck ? "border-slate-800 bg-[#0b1320]/70" : "border-white/[.07] bg-[#0e1828]"
-      } px-4 py-3 transition hover:border-orange-500/30">
+      } px-3.5 sm:px-4 py-3 transition hover:border-orange-500/30">
         <div class="flex min-w-0 flex-1 items-center gap-3">
           <input
             type="checkbox"
@@ -1996,19 +1994,15 @@ function renderShoppingList() {
               isStruck ? "text-slate-400 line-through" : "text-white"
             }">${escapeHtml(item.nume)}</span>
             <span class="mt-0.5 block text-[11px] text-slate-400">
-              ${isStruck ? "Apasă pe produs pentru a scoate tăierea" : "Apasă pe produs pentru a-l tăia"}
+              ${isStruck ? "Apasă pentru a scoate tăierea" : "Apasă pentru a tăia"}
             </span>
           </button>
         </div>
-        <div class="flex shrink-0 items-center gap-2">
-          <span class="rounded-xl border border-white/[.07] bg-slate-800/90 px-3 py-1.5 text-xs font-semibold text-orange-200">
+        <div class="flex shrink-0 items-center gap-1.5 sm:gap-2">
+          <span class="rounded-xl border border-white/[.07] bg-slate-800/90 px-2.5 sm:px-3 py-1.5 text-xs font-semibold text-orange-200">
             ${Number(item.cantitate)} ${escapeHtml(item.unitate)}
           </span>
-          ${
-            isAdmin
-              ? `<button type="button" onclick="deleteShopItem('${safeId}')" aria-label="Șterge" class="rounded-lg px-2 py-1 text-slate-400 hover:bg-red-500/10 hover:text-red-300">✕</button>`
-              : ""
-          }
+          <button type="button" onclick="deleteShopItem('${safeId}')" aria-label="Șterge" class="min-h-10 min-w-10 rounded-lg text-slate-400 hover:bg-red-500/10 hover:text-red-300">✕</button>
         </div>
       </div>
     `;
@@ -2032,25 +2026,24 @@ window.toggleStrikeItem = async (id, nextStruck) => {
 };
 
 window.deleteShopItem = async (id) => {
-  if (!isAdmin) return;
   try {
     await deleteDoc(doc(db, "lista_cumparaturi", id));
+    window.showNotice("Produsul a fost eliminat din listă.", "success");
   } catch (err) {
-    window.showNotice(getFriendlyFirebaseError(err), "error");
+    window.showNotice(getFriendlyFirebaseError(err, "Nu s-a putut elimina produsul."), "error");
   }
 };
 
 window.clearBoughtItems = async () => {
-  if (!isAdmin) return;
   const bought = shoppingItems.filter((s) => Boolean(s.cumparat || s.taiat));
   if (!bought.length) return;
   try {
     const batch = writeBatch(db);
     bought.forEach((item) => batch.delete(doc(db, "lista_cumparaturi", item.id)));
     await batch.commit();
-    window.showNotice(`Au fost eliminate ${bought.length} produse bifate / tăiate.`, "success");
+    window.showNotice(`Au fost eliminate ${bought.length} produse.`, "success");
   } catch (err) {
-    window.showNotice(getFriendlyFirebaseError(err), "error");
+    window.showNotice(getFriendlyFirebaseError(err, "Nu s-au putut elimina produsele."), "error");
   }
 };
 
@@ -2133,28 +2126,25 @@ window.exportShoppingListAsImage = () => {
   window.showNotice("Lista de cumpărături a fost exportată ca imagine PNG!", "success");
 };
 
-// --- MENIU 10 ZILE (IMPORT EXCEL + SINCRONIZAT ÎN TIMP REAL) ---
+// --- CITITOR EXCEL PENTRU TELEFON (.xlsx / .xls / .csv) ---
 window.handleMenuExcelUpload = async (inputEl) => {
   const file = inputEl?.files?.[0];
   if (!file) return;
-  if (!isAdmin) {
-    inputEl.value = "";
-    return window.showNotice("Doar Adminul poate importa meniul.", "error");
-  }
+
   if (!window.XLSX) {
     inputEl.value = "";
-    return window.showNotice("Biblioteca Excel nu s-a încărcat încă.", "error");
+    return window.showNotice("Biblioteca Excel nu s-a încărcat încă. Reîncarcă pagina.", "error");
   }
 
   try {
     const buffer = await file.arrayBuffer();
-    const workbook = window.XLSX.read(buffer, { type: "array" });
+    const workbook = window.XLSX.read(buffer, { type: "array", cellDates: true });
     const firstSheetName = workbook.SheetNames[0];
     const sheet = workbook.Sheets[firstSheetName];
     const rows = window.XLSX.utils.sheet_to_json(sheet, { defval: "" });
 
     if (!Array.isArray(rows) || !rows.length) {
-      throw new Error("Fișierul Excel este gol sau nu are rânduri valide.");
+      throw new Error("Fișierul Excel este gol sau nu are rânduri.");
     }
 
     const updatedDays = DEFAULT_MENU_10_DAYS.map((d) => ({
@@ -2169,39 +2159,48 @@ window.handleMenuExcelUpload = async (inputEl) => {
       const entries = Object.entries(row);
       const getVal = (...keys) => {
         for (const k of keys) {
-          const found = entries.find(([col]) => col.trim().toLowerCase() === k.toLowerCase());
-          if (found && String(found[1]).trim() !== "") return String(found[1]).trim();
+          const kNorm = normalizeFoodKey(k);
+          const found = entries.find(([col]) => normalizeFoodKey(col) === kNorm);
+          if (found && found[1] !== null && found[1] !== undefined && String(found[1]).trim() !== "") {
+            return String(found[1]).trim();
+          }
         }
         return "";
       };
 
-      const rawDay = getVal("ziua", "zi", "day", "daynum", "ziua din meniu");
+      const rawDay = getVal("ziua", "zi", "day", "daynum", "ziua din meniu", "nr zi");
       const dayMatch = rawDay.match(/(\d{1,2})/);
-      const dayNum = dayMatch ? Math.min(10, Math.max(1, parseInt(dayMatch[1], 10))) : null;
-      if (!dayNum) continue;
-
+      const dayNum = dayMatch ? Math.min(10, Math.max(1, parseInt(dayMatch[1], 10))) : 1;
       const idx = dayNum - 1;
-      const mealName = getVal("preparat", "masa", "meniu", "meal", "felul");
+
+      const mealName = getVal("preparat", "masa", "meniu", "meal", "felul", "felul principal");
       if (mealName) {
         updatedDays[idx].meal = mealName;
       }
 
-      const ingName = getVal("ingredient", "produs", "aliment", "item", "name");
-      const rawQty = getVal("cantitate", "qty", "cant", "gramaj");
-      const rawUnit = getVal("unitate", "unit", "um").toLowerCase();
+      const ingName = getVal("ingredient", "produs", "aliment", "item", "name", "denumire");
+      const rawQty = getVal("cantitate", "qty", "cant", "gramaj", "cantitate 40", "portii 40");
+      const rawUnit = getVal("unitate", "unit", "um", "u.m.").toLowerCase();
 
       if (ingName) {
         const qtyNum = parseQuantity(rawQty);
         const unitNorm =
-          rawUnit === "l" || rawUnit === "litru" || rawUnit === "litri"
+          ["l", "litru", "litri", "ml"].includes(rawUnit)
             ? "L"
-            : rawUnit === "buc" || rawUnit === "bucati" || rawUnit === "bucăți"
+            : ["buc", "bucati", "bucăți", "bucat", "pcs"].includes(rawUnit)
             ? "buc"
             : "kg";
 
+        const finalQty =
+          rawUnit === "ml" && Number.isFinite(qtyNum) && qtyNum > 0
+            ? Number((qtyNum / 1000).toFixed(3))
+            : Number.isFinite(qtyNum) && qtyNum > 0
+            ? Number(qtyNum.toFixed(3))
+            : 1;
+
         updatedDays[idx].items.push({
           name: ingName,
-          qty40: Number.isFinite(qtyNum) && qtyNum > 0 ? Number(qtyNum.toFixed(3)) : 1,
+          qty40: finalQty,
           unit: unitNorm
         });
         importedRowsCount++;
@@ -2209,7 +2208,7 @@ window.handleMenuExcelUpload = async (inputEl) => {
     }
 
     if (importedRowsCount === 0) {
-      throw new Error("Nu am găsit coloanele Ziua / Ingredient / Cantitate. Verifică antetul din Excel.");
+      throw new Error("Nu am găsit ingrediente în fișier. Verifică coloanele Ingredient și Cantitate.");
     }
 
     updatedDays.forEach((d, i) => {
@@ -2231,13 +2230,16 @@ window.handleMenuExcelUpload = async (inputEl) => {
       days: nextConfig.days
     };
 
-    await setDoc(doc(db, "setari_aplicatie", "meniu_10_zile"), nextConfig, { merge: true });
+    try {
+      await setDoc(doc(db, "setari_aplicatie", "meniu_10_zile"), nextConfig, { merge: true });
+    } catch {}
+
     updateKnownProductsDatalist();
     window.renderMenu10Days();
     renderDashboardMenu();
-    window.showNotice(`Meniul din Excel (${importedRowsCount} ingrediente) a fost sincronizat în timp real!`, "success");
+    window.showNotice(`Excel încărcat (${importedRowsCount} ingrediente)!`, "success");
   } catch (err) {
-    window.showNotice(getFriendlyFirebaseError(err, "Eroare la importul meniului din Excel."), "error");
+    window.showNotice(getFriendlyFirebaseError(err, "Eroare la citirea fișierului Excel."), "error");
   } finally {
     inputEl.value = "";
   }
@@ -2324,7 +2326,6 @@ async function loadSavedMenu10Days() {
 
 window.saveMenuReferenceSettings = async () => {
   window.renderMenu10Days();
-  if (!isAdmin) return;
   try {
     await setDoc(
       doc(db, "setari_aplicatie", "meniu_10_zile"),
@@ -2392,11 +2393,11 @@ window.renderMenu10Days = () => {
       .map(
         (d, idx) => `
         <button type="button" onclick="selectMenuDayOffset(${idx})"
-          class="flex min-h-[68px] flex-col items-center justify-center gap-1 rounded-xl ${
+          class="flex min-h-[64px] flex-col items-center justify-center gap-0.5 rounded-xl px-1 ${
             selectedMenuDayOffset === idx ? "bg-orange-500 text-[#190e06]" : "text-slate-300 hover:bg-slate-800"
           }">
-          <span class="text-sm font-medium">${escapeHtml(d.dayShort)}</span>
-          <span class="text-xs">${escapeHtml(d.shortDate)}</span>
+          <span class="text-xs sm:text-sm font-medium">${escapeHtml(d.dayShort)}</span>
+          <span class="text-[11px] sm:text-xs">${escapeHtml(d.shortDate)}</span>
         </button>
       `
       )
@@ -2421,7 +2422,7 @@ window.renderMenu10Days = () => {
     ingListEl.innerHTML = activeDay.plan.items
       .map(
         (it) => `
-        <li class="flex min-h-14 items-center gap-3 border-b border-slate-700/70 py-3 text-sm last:border-0">
+        <li class="flex min-h-13 items-center gap-3 border-b border-slate-700/70 py-3 text-sm last:border-0">
           <span class="h-1.5 w-1.5 shrink-0 rounded-full bg-orange-400"></span>
           <span>${escapeHtml(it.name)} — ${escapeHtml(it.qty40)} ${escapeHtml(it.unit)}</span>
         </li>
@@ -2499,7 +2500,6 @@ document.getElementById("day-edit-form")?.addEventListener("submit", async (e) =
 });
 
 window.genereazaNextWeekDinMeniu10Zile = async () => {
-  if (!isAdmin) return;
   const nextWeekDays = getWeekDates(1);
 
   const totalsMap = new Map();
@@ -2569,7 +2569,6 @@ window.renderMenu10Days();
 let currentReportRows = [];
 
 window.exportPantryExcel = () => {
-  if (!isAdmin) return;
   if (!window.XLSX) return window.showNotice("Biblioteca de export Excel nu este disponibilă.", "error");
   const rows = Array.from(getGroupedPantryProducts(allProvizii).values()).map((product) => ({
     Produs: product.name,
@@ -2593,7 +2592,6 @@ window.exportPantryExcel = () => {
 };
 
 window.loadAnseReport = async () => {
-  if (!isAdmin) return;
   const startStr = document.getElementById("ansa-start-date")?.value || "";
   const endStr = document.getElementById("ansa-end-date")?.value || "";
   const tbody = document.getElementById("ansa-table-body");
@@ -2634,12 +2632,12 @@ window.loadAnseReport = async () => {
 
       tbody.innerHTML += `
         <tr class="border-b border-slate-700">
-          <td class="p-4">${escapeHtml(dt.toLocaleString("ro-RO"))}</td>
-          <td class="p-4">${badge}</td>
-          <td class="p-4">${escapeHtml(row.produs_nume)}</td>
-          <td class="p-4">${Number(row.cantitate)} ${escapeHtml(row.unitate)}</td>
-          <td class="p-4">${escapeHtml(row.furnizor_sau_motiv || "-")}<span class="mt-1 block text-xs text-slate-300">#${escapeHtml(row.nr_factura || "-")}</span></td>
-          <td class="p-4">${escapeHtml(row.responsabil || "-")}</td>
+          <td class="p-3.5">${escapeHtml(dt.toLocaleString("ro-RO"))}</td>
+          <td class="p-3.5">${badge}</td>
+          <td class="p-3.5">${escapeHtml(row.produs_nume)}</td>
+          <td class="p-3.5">${Number(row.cantitate)} ${escapeHtml(row.unitate)}</td>
+          <td class="p-3.5">${escapeHtml(row.furnizor_sau_motiv || "-")}<span class="mt-1 block text-xs text-slate-300">#${escapeHtml(row.nr_factura || "-")}</span></td>
+          <td class="p-3.5">${escapeHtml(row.responsabil || "-")}</td>
         </tr>
       `;
     });
