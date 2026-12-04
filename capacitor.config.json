@@ -1,0 +1,9 @@
+{
+  "appId": "md.speranta.depozit",
+  "appName": "Depozit Speranța",
+  "webDir": ".",
+  "server": {
+    "url": "https://speranta-nine.vercel.app/",
+    "cleartext": false
+  }
+}
