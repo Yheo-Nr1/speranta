@@ -1,15 +1,70 @@
-function normalizeKey(name) {
-  let n = String(name || "")
-    .trim()
+const PRODUCT_CATALOG = [
+  { key: "malai", canonical: "Mălai / crupe porumb", unit: "kg", patterns: ["crupe de porumb", "malai", "mălai"] },
+  { key: "bulgur", canonical: "Bulgur / crupe grâu", unit: "kg", patterns: ["bulgur", "crupe de grau", "crupe de grâu"] },
+  { key: "orez", canonical: "Orez", unit: "kg", patterns: ["orez"] },
+  { key: "hrisca", canonical: "Hrișcă", unit: "kg", patterns: ["hrisca", "hrișcă"] },
+  { key: "paste", canonical: "Paste făinoase / fidea", unit: "kg", patterns: ["paste fainoase", "paste făinoase", "fidea", "macaroane"] },
+  { key: "faina", canonical: "Făină de grâu", unit: "kg", patterns: ["faina de grau", "făină de grâu", "faina", "făină"] },
+  { key: "pesmeti", canonical: "Pesmeți măcinați", unit: "kg", patterns: ["pesmeti", "pesmeți"] },
+  { key: "fasole", canonical: "Fasole / năut / mazăre uscată", unit: "kg", patterns: ["fasole", "naut", "năut", "mazare uscata", "mazăre uscată"] },
+  { key: "pui", canonical: "Carne de pui (fileu / pulpă)", unit: "kg", patterns: ["fileu de pui", "piept de pui", "gamba sold de pui", "pulpe", "pui"] },
+  { key: "porc", canonical: "Carne de porc", unit: "kg", patterns: ["carne de porcina", "carne de porcină", "carne de porc", "porc"] },
+  { key: "oua", canonical: "Ouă de găină", unit: "buc", patterns: ["oua de gaina", "ouă de găină", "oua", "ouă", "ou"] },
+  { key: "unt", canonical: "Unt", unit: "kg", patterns: ["unt fara grasimi vegetale", "unt fără grăsimi vegetale", "unt"] },
+  { key: "lapte", canonical: "Lapte pasteurizat", unit: "L", patterns: ["lapte pasteurizat", "lapte"] },
+  { key: "smantana", canonical: "Smântână", unit: "L", patterns: ["smantana", "smântână"] },
+  { key: "branza", canonical: "Brânză / cașcaval", unit: "kg", patterns: ["branza de vaci", "brânză de vaci", "branza", "brânză", "cascaval", "cașcaval"] },
+  { key: "ulei", canonical: "Ulei de floarea-soarelui", unit: "L", patterns: ["ulei de floarea soarelui", "ulei floarea soarelui", "ulei"] },
+  { key: "cartofi", canonical: "Cartofi", unit: "kg", patterns: ["cartofi", "cartof"] },
+  { key: "ceapa", canonical: "Ceapă", unit: "kg", patterns: ["ceapa", "ceapă"] },
+  { key: "morcov", canonical: "Morcov", unit: "kg", patterns: ["morcov", "morcovi"] },
+  { key: "varza", canonical: "Varză", unit: "kg", patterns: ["varza", "varză"] },
+  { key: "ardei", canonical: "Ardei dulci", unit: "kg", patterns: ["ardei dulci", "ardei"] },
+  { key: "rosii_pasta", canonical: "Roșii / pastă tomate", unit: "kg", patterns: ["tomate in suc propriu", "tomate în suc propriu", "pasta de tomate", "pastă de tomate", "rosii", "roșii"] },
+  { key: "castraveti", canonical: "Castraveți (proaspeți / murați)", unit: "kg", patterns: ["castraveti murati", "castraveţi muraţi", "castraveti", "castraveți"] },
+  { key: "sfecla", canonical: "Sfeclă roșie", unit: "kg", patterns: ["sfecla rosie", "sfeclă roșie", "sfecla", "sfeclă"] },
+  { key: "conopida_dovlecei", canonical: "Conopidă / dovlecei / fasole verde", unit: "kg", patterns: ["conopida", "conopidă", "dovlecei", "fasole verde"] },
+  { key: "mazare_porumb", canonical: "Mazăre / porumb conservat", unit: "kg", patterns: ["mazare verde conservata", "mazăre verde conservată", "porumb conservat", "mazare", "mazăre", "porumb"] },
+  { key: "lamaie", canonical: "Lămâie", unit: "kg", patterns: ["lamaie", "lămâie"] },
+  { key: "fructe", canonical: "Fructe / fructe uscate", unit: "kg", patterns: ["mix de fructe uscate", "fructe uscate", "fructe proaspete", "mere", "banane", "portocale", "mandarine", "stafide"] },
+  { key: "zahar", canonical: "Zahăr", unit: "kg", patterns: ["zahar", "zahăr"] },
+  { key: "ceai_cacao", canonical: "Ceai / cacao / praf de copt", unit: "buc", patterns: ["ceai plicuri", "ceai negru", "cacao", "praf de copt", "zahar vanilat", "zahăr vanilat"] },
+  { key: "sare", canonical: "Sare", unit: "kg", patterns: ["sare"] }
+];
+
+function stripDiacriticsLower(str) {
+  return String(str || "")
     .toLowerCase()
     .normalize("NFD")
     .replace(/[\u0300-\u036f]/g, "")
-    .replace(/\b\d+(?:[.,]\d+)?\s*(?:kg|g|gr|ml|l|buc|pcs|pack|set)\b/gi, " ")
     .replace(/[^\p{L}\p{N}]+/gu, " ")
     .replace(/\s+/g, " ")
     .trim();
+}
 
-  // Singularizare de bază pentru a prinde dubluri gen "Rosie" / "Rosii", "Cartof" / "Cartofi", "Ou" / "Oua"
+export function matchCatalogProduct(rawName) {
+  const clean = stripDiacriticsLower(rawName);
+  if (!clean) return null;
+  for (const entry of PRODUCT_CATALOG) {
+    for (const pat of entry.patterns) {
+      const pClean = stripDiacriticsLower(pat);
+      if (clean === pClean || clean.includes(pClean) || pClean.includes(clean)) {
+        return entry;
+      }
+    }
+  }
+  return null;
+}
+
+function normalizeKey(name) {
+  const catalogMatch = matchCatalogProduct(name);
+  if (catalogMatch) return catalogMatch.key;
+
+  let n = stripDiacriticsLower(name)
+    .replace(/\b\d+(?:[.,]\d+)?\s*(?:kg|g|gr|ml|l|buc|pcs|pack|set)\b/gi, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+
   n = n
     .split(" ")
     .map((word) => {
@@ -24,13 +79,18 @@ function normalizeKey(name) {
 }
 
 function guessUnit(name) {
+  const catalogMatch = matchCatalogProduct(name);
+  if (catalogMatch) return catalogMatch.unit;
   const n = normalizeKey(name);
   if (/\b(?:lapt|ule|ap|smantan|smant|suc|otet|chefir|iaurt)\b/.test(n)) return "L";
-  if (/\b(?:ou|pain|chifl|conserv|borcan)\b/.test(n)) return "buc";
+  if (/\b(?:ou|pain|chifl|conserv|borcan|ceai|cacao)\b/.test(n)) return "buc";
   return "kg";
 }
 
 export function cleanMetroProductName(raw) {
+  const catalogMatch = matchCatalogProduct(raw);
+  if (catalogMatch) return catalogMatch.canonical;
+
   let name = String(raw || "")
     .replace(/^[\s✓✔√|•·*-]+/u, "")
     .replace(/^(?:VO?\s+|[vVyY](?=\s|\d|VARZA\b|ARDEI\b|PULPA\b|OUA\b|BRANZA\b|CASTRAVETI\b|LAMAIE\b))/iu, "")
@@ -43,20 +103,7 @@ export function cleanMetroProductName(raw) {
     .replace(/\s{2,}/g, " ")
     .trim();
 
-  const wordForms = {
-    SMANTANA: "smântână", OUA: "ouă", OUĂ: "ouă", GAINA: "găină", GĂINĂ: "găină", BRANZA: "brânză", VACA: "vacă",
-    CASTRAVETI: "castraveți", MURATI: "murați", PULPA: "pulpă", PORC: "porc", LAMAIE: "lămâie",
-    VARZA: "varză", ALBA: "albă", ARDEI: "ardei", ROSU: "roșu", PESMETI: "pesmeți",
-    MACIN: "măcinați", ZAHAR: "zahăr", VANILAT: "vanilat", PRAF: "praf", COPT: "copt",
-    DEGRESATA: "degresată", FINE: "Fine", LIFE: "Life", DE: "de", MC: "MC", GST: "GST"
-  };
-
-  name = name.replace(/[A-ZĂÂÎȘȚ]+/giu, (word) => {
-    const upper = word.toLocaleUpperCase("ro-RO");
-    return wordForms[upper] || word[0].toLocaleUpperCase("ro-RO") + word.slice(1).toLocaleLowerCase("ro-RO");
-  });
-
-  name = name.replace(/^ulpa\b/i, "Pulpă").replace(/\bf\/os\b/ig, "F/OS").trim();
+  if (!name) return "";
   return name.replace(/^./u, (first) => first.toLocaleUpperCase("ro-RO"));
 }
 
@@ -77,7 +124,10 @@ export function mergeDuplicateInvoiceItems(itemsList) {
       rawUnit = "l";
     }
 
-    const unit = ["kg", "kilogram", "kilograms"].includes(rawUnit)
+    const catalogMatch = matchCatalogProduct(cleanedName);
+    const unit = catalogMatch
+      ? catalogMatch.unit
+      : ["kg", "kilogram", "kilograms"].includes(rawUnit)
       ? "kg"
       : ["l", "liter", "litre", "liters", "litres"].includes(rawUnit)
       ? "L"
@@ -87,29 +137,18 @@ export function mergeDuplicateInvoiceItems(itemsList) {
 
     if (!cleanedName || !Number.isFinite(qty) || qty <= 0) continue;
 
-    // Căutăm o cheie existentă identică sau foarte apropiată (același produs + aceeași unitate)
     const baseKey = normalizeKey(cleanedName);
-    let matchedKey = null;
-    for (const [existingKey, existingObj] of merged.entries()) {
-      const [exNorm, exUnit] = existingKey.split("|");
-      if (exUnit !== unit) continue;
-      if (
-        exNorm === baseKey ||
-        (exNorm.length >= 4 && baseKey.length >= 4 && (exNorm.includes(baseKey) || baseKey.includes(exNorm)))
-      ) {
-        matchedKey = existingKey;
-        if (cleanedName.length > existingObj.nume.length) {
-          existingObj.nume = cleanedName;
-        }
-        break;
-      }
-    }
+    const mapKey = `${baseKey}|${unit}`;
 
-    if (matchedKey) {
-      const existing = merged.get(matchedKey);
+    if (merged.has(mapKey)) {
+      const existing = merged.get(mapKey);
       existing.cantitate = Number((existing.cantitate + qty).toFixed(3));
     } else {
-      merged.set(`${baseKey}|${unit}`, { nume: cleanedName, cantitate: Number(qty.toFixed(3)), unitate: unit });
+      merged.set(mapKey, {
+        nume: cleanedName,
+        cantitate: Number(qty.toFixed(3)),
+        unitate: unit
+      });
     }
   }
   return Array.from(merged.values());
@@ -183,6 +222,5 @@ export function parseMetroInvoiceText(rawText) {
 }
 
 export function mergeOcrPasses(fullPageItems, tableCropItems) {
-  // Combinăm și rulăm prin mergeDuplicateInvoiceItems ca să nu apară același produs de două ori
   return mergeDuplicateInvoiceItems([...(fullPageItems || []), ...(tableCropItems || [])]);
 }
