@@ -31,7 +31,7 @@ import {
 
 const VISION_INVOICE_ENDPOINT = "/api/scan-invoice";
 const PUSH_API_ENDPOINT = "/api/send-push";
-const FCM_VAPID_KEY = "VAPID_KEY_DIN_FIREBASE";
+const FCM_VAPID_KEY = "BP2Sb7O6rUsfaH70q7bgcNy5xhvZfW4wKFCKoDvbEAYdeAu7cW-HclobZjrSO0j5HNniZSvPfL_0WSA88cv6Rg8";
 
 // --- STARE GLOBALĂ ---
 let isAdmin = false;
@@ -368,36 +368,79 @@ function updateKnownProductsDatalist() {
 // --- NOTIFICĂRI PUSH PE BAZĂ DE ID (MANAGER -> CUMPARATOR) ---
 async function registerDeviceTokenForId(userId) {
   try {
-    if (!("Notification" in window) || !("serviceWorker" in navigator)) return;
-    if (!FCM_VAPID_KEY || FCM_VAPID_KEY === "VAPID_KEY_DIN_FIREBASE") return;
+    if (!("Notification" in window) || !("serviceWorker" in navigator) || !messaging) return false;
+    if (!FCM_VAPID_KEY || Notification.permission !== "granted" || !auth.currentUser) return false;
 
-    const permission = await Notification.requestPermission();
-    if (permission !== "granted") return;
-
-    const swReg =
-      (await navigator.serviceWorker.getRegistration("/firebase-messaging-sw.js")) ||
-      (await navigator.serviceWorker.register("/firebase-messaging-sw.js"));
+    const swReg = await navigator.serviceWorker.register("/sw.js");
+    if (!swReg) return false;
 
     const token = await getToken(messaging, {
       vapidKey: FCM_VAPID_KEY,
       serviceWorkerRegistration: swReg
     });
 
-    if (!token) return;
+    if (!token) return false;
+
+    let installationId;
+    const installationKey = `depozit_speranta_push_installation_${userId}`;
+    try {
+      installationId = localStorage.getItem(installationKey);
+      if (!installationId) {
+        installationId = globalThis.crypto?.randomUUID?.() || `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+        localStorage.setItem(installationKey, installationId);
+      }
+    } catch {
+      installationId = globalThis.crypto?.randomUUID?.() || `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+    }
 
     await setDoc(
-      doc(db, "dispozitive_push", String(userId).toLowerCase()),
+      doc(db, "dispozitive_push", `${String(userId).toLowerCase()}_${installationId}`),
       {
-        id: String(userId).toLowerCase(),
+        role: String(userId).toLowerCase(),
+        uid: auth.currentUser.uid,
         fcmToken: token,
         actualizat_la: Timestamp.now()
       },
       { merge: true }
     );
+    return true;
   } catch (err) {
     console.warn("Nu s-a putut înregistra token-ul FCM:", err);
+    return false;
   }
 }
+
+window.enablePushNotifications = async () => {
+  if (!("Notification" in window) || !("serviceWorker" in navigator)) {
+    return window.showNotice("Acest browser nu acceptă notificări push.", "error");
+  }
+  if (!messaging) {
+    return window.showNotice("Notificările nu sunt disponibile în acest browser. Actualizează-l sau încearcă din nou mai târziu.", "error");
+  }
+  if (!auth.currentUser || isLocalAdminSession) {
+    return window.showNotice("Intră în cont cu utilizatorul tău pentru a activa notificările.", "error");
+  }
+
+  const isIos = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+    (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  const isInstalled = window.matchMedia("(display-mode: standalone)").matches || window.navigator.standalone === true;
+  if (isIos && !isInstalled) {
+    return window.showNotice("Pe iPhone, adaugă aplicația pe ecranul principal, apoi activează notificările de acolo.", "error");
+  }
+
+  const permission = await Notification.requestPermission();
+  if (permission !== "granted") {
+    return window.showNotice("Notificările sunt dezactivate. Le poți permite din setările browserului.", "error");
+  }
+
+  const registered = await registerDeviceTokenForId(isAdmin ? "manager" : "cumparator");
+  if (registered) window.showNotice("Notificările sunt activate pe acest dispozitiv.", "success");
+  else window.showNotice("Nu s-a putut înregistra dispozitivul. Verifică conexiunea și încearcă din nou.", "error");
+};
+
+document.querySelectorAll(".enable-push-btn").forEach((button) => {
+  button.addEventListener("click", window.enablePushNotifications);
+});
 
 window.trimiteNotificareListaGata = async (targetId = "cumparator") => {
   const remaining = shoppingItems.filter((s) => !s.cumparat && !s.taiat);
@@ -409,13 +452,15 @@ window.trimiteNotificareListaGata = async (targetId = "cumparator") => {
   if (btn) btn.disabled = true;
 
   try {
+    if (!auth.currentUser) throw new Error("Autentifică-te din nou pentru a trimite notificarea.");
+    const idToken = await auth.currentUser.getIdToken();
     const resp = await fetch(PUSH_API_ENDPOINT, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${idToken}` },
       body: JSON.stringify({
         targetId: String(targetId).toLowerCase(),
         title: "Depozit Speranța",
-        body: `Lista de cumpărături este gata! (${remaining.length} produse de luat)`,
+        body: `Lista este gata: ${remaining.length} produse au rămas de cumpărat.`,
         tab: "cumparaturi"
       })
     });
@@ -424,7 +469,7 @@ window.trimiteNotificareListaGata = async (targetId = "cumparator") => {
     if (!resp.ok) {
       throw new Error(data.error || "Serverul de notificări nu a răspuns.");
     }
-    window.showNotice(`Notificarea a fost trimisă către ID: ${targetId}!`, "success");
+    window.showNotice("Notificarea a fost trimisă pe dispozitivele cumpărătorilor cu notificările activate.", "success");
   } catch (err) {
     window.showNotice(getFriendlyFirebaseError(err, "Eroare la trimiterea notificării."), "error");
   } finally {
@@ -578,15 +623,15 @@ async function activateAuthenticatedUi({ adminFlag, displayName, localSession = 
     .slice(0, 2)
     .toUpperCase();
 
-  if (rolePill) rolePill.textContent = isAdmin ? "Admin" : "Cumpărături";
-  if (greetingText) greetingText.textContent = `Bună, ${firstName}. Facem bine și azi.`;
+  if (rolePill) rolePill.textContent = isAdmin ? "Manager" : "Cumpărături";
+  if (greetingText) greetingText.textContent = `Bună, ${firstName}.`;
   if (initialsEl) initialsEl.textContent = initials || "AD";
   const sidebarName = document.getElementById("sidebar-user-name");
   const sidebarRole = document.getElementById("sidebar-user-role");
   const sidebarInitials = document.getElementById("sidebar-user-initials");
   const currentDate = document.getElementById("current-date-text");
   if (sidebarName) sidebarName.textContent = currentUserName;
-  if (sidebarRole) sidebarRole.textContent = isAdmin ? "Admin · putere deplină" : "Cumpărături";
+  if (sidebarRole) sidebarRole.textContent = isAdmin ? "Manager · gestiune completă" : "Cumpărături";
   if (sidebarInitials) sidebarInitials.textContent = initials || "AD";
   if (currentDate) {
     currentDate.textContent = new Intl.DateTimeFormat("ro-RO", { weekday: "long", day: "numeric", month: "long" }).format(new Date());
@@ -848,13 +893,13 @@ window.updateModuleHeader = (tabName) => {
   if (!titleEl || !subEl) return;
 
   const map = {
-    camara: ["Cămara ta,<br /><span class='text-orange-300'>sub control.</span>", "O cămară organizată. Mai puțină risipă.", true],
-    utilizat: ["Utilizat", "Consum inteligent FIFO: cele mai vechi loturi ies primele.", false],
-    cumparaturi: ["Cumpărături", "Tot ce ai nevoie pentru următoarea masă.", false],
-    factura: ["Factură", "De la factură, direct în cămară și jurnal ANSA.", false],
-    meniu: ["Meniu", "Mese planificate pe 10 zile · 40 porții.", false],
-    ansa: ["Raport de trasabilitate", "Fiecare aliment are o poveste clară.", false],
-    admin: ["Administrare & Roluri", "Controlezi accesul și drepturile tuturor persoanelor.", false]
+    camara: ["Stocul tău,<br /><span class='text-orange-300'>mereu la zi.</span>", "Vezi ce ai, ce trebuie folosit și ce lipsește.", true],
+    utilizat: ["Înregistrează consumul", "Cantitatea se scade automat din cel mai vechi lot.", false],
+    cumparaturi: ["Lista de cumpărături", "Bifează produsele pe măsură ce le adaugi în coș.", false],
+    factura: ["Scanează o factură", "Verifică produsele înainte să le adaugi în stoc.", false],
+    meniu: ["Meniul pe 10 zile", "Planifică mesele și verifică necesarul de ingrediente.", false],
+    ansa: ["Rapoarte de trasabilitate", "Urmărește fiecare intrare și consum.", false],
+    admin: ["Utilizatori și roluri", "Administrează accesul echipei.", false]
   };
 
   const entry = map[tabName] || map.camara;
@@ -1157,7 +1202,7 @@ window.renderProvizii = () => {
     if (urgentLots.length > 0) {
       urgentBanner.classList.remove("hidden");
       urgentBanner.classList.add("flex");
-      urgentText.textContent = `${urgentLots.length} loturi de folosit primele`;
+      urgentText.textContent = `${urgentLots.length} loturi mai vechi de 5 zile · folosește-le în ordinea FIFO`;
     } else {
       urgentBanner.classList.add("hidden");
       urgentBanner.classList.remove("flex");
@@ -1230,7 +1275,7 @@ window.renderProvizii = () => {
               class="h-[72px] w-[72px] shrink-0 rounded-2xl object-cover bg-[#253228]" />
             <div class="min-w-0 flex-1">
               <span class="text-xs text-slate-300">${safeCat}</span>
-              <h3 class="mt-1 text-[17px] font-semibold tracking-tight text-white truncate">${safeName}</h3>
+              <h3 class="pantry-product-name mt-1 text-[17px] font-semibold tracking-tight text-white truncate">${safeName}</h3>
               <div class="mt-2 flex flex-wrap items-baseline gap-1.5">
                 <strong class="text-xl font-semibold text-white">${g.amount} <span class="text-sm font-medium">${safeUnit}</span></strong>
                 <span class="text-sm text-slate-300">/ ${g.initial} ${safeUnit} inițial</span>
@@ -2324,7 +2369,7 @@ function renderDashboardMenu() {
   const nextMeal = getWeekDates(0)[dayOffset];
   if (!nextMeal?.plan) return;
   mealEl.textContent = nextMeal.plan.meal;
-  dateEl.textContent = `${nextMeal.dayShort} · ${nextMeal.fullDate}`;
+  dateEl.textContent = nextMeal.fullDate;
 }
 
 async function loadSavedMenu10Days() {

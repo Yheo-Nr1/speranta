@@ -18,6 +18,21 @@ service cloud.firestore {
       allow write: if false;
     }
 
+    match /dispozitive_push/{deviceKey} {
+      allow create, update: if signedIn() &&
+        deviceKey.matches('^(manager|cumparator)_[A-Za-z0-9_-]{8,100}$') &&
+        request.resource.data.keys().hasOnly(['role', 'uid', 'fcmToken', 'actualizat_la']) &&
+        request.resource.data.uid == request.auth.uid &&
+        request.resource.data.role in ['manager', 'cumparator'] &&
+        request.resource.data.fcmToken is string &&
+        request.resource.data.fcmToken.size() > 20 &&
+        request.resource.data.fcmToken.size() <= 4096 &&
+        request.resource.data.actualizat_la is timestamp &&
+        ((request.resource.data.role == 'manager' && isManager()) ||
+          (request.resource.data.role == 'cumparator' && !isManager()));
+      allow read, delete: if false;
+    }
+
     match /provizii/{document=**} {
       allow read, write: if isManager();
     }

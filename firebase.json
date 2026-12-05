@@ -20,6 +20,10 @@
       {
         "source": "/api/scan-invoice",
         "function": "scanInvoice"
+      },
+      {
+        "source": "/api/send-push",
+        "function": "sendPush"
       }
     ]
   }
