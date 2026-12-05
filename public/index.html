@@ -6,7 +6,13 @@
     <title>Depozit Speranța — Gestiune &amp; Trasabilitate</title>
     <meta name="description" content="Aplicația Depozit Speranța pentru gestiunea cămării FIFO, listei de cumpărături, meniului pe 10 zile, scanării facturilor și raportării ANSA." />
     <meta name="theme-color" content="#090e18" />
+    <meta name="application-name" content="Depozit Speranța" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="Depozit Speranța" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <link rel="manifest" href="/manifest.json" />
+    <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
+    <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
@@ -34,7 +40,37 @@
         background: #080d16;
         color: #f8fafc;
         overflow-x: hidden;
+        min-height: 100vh;
+        min-height: 100dvh;
         -webkit-tap-highlight-color: transparent;
+        color-scheme: dark;
+      }
+      button, a {
+        touch-action: manipulation;
+      }
+      button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible {
+        outline: 2px solid #fb923c;
+        outline-offset: 2px;
+      }
+      @media (max-width: 640px) {
+        input:not([type="checkbox"]):not([type="radio"]), select, textarea {
+          font-size: 16px !important;
+        }
+        #welcome-screen, #login-screen, #app-screen {
+          min-height: 100vh;
+          min-height: 100dvh;
+        }
+        #bottom-nav-grid > button {
+          min-height: 48px;
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        *, *::before, *::after {
+          scroll-behavior: auto !important;
+          animation-duration: 0.01ms !important;
+          animation-iteration-count: 1 !important;
+          transition-duration: 0.01ms !important;
+        }
       }
       .safe-top {
         padding-top: var(--safe-top);
@@ -343,7 +379,7 @@
                 </div>
 
                 <div class="flex shrink-0 items-center gap-2 lg:hidden">
-                  <button type="button" onclick="toggleMobileMoreMenu()" aria-label="Meniu suplimentar"
+                  <button type="button" data-mobile-more-trigger="true" aria-expanded="false" aria-controls="mobile-more-sheet" onclick="toggleMobileMoreMenu()" aria-label="Meniu suplimentar"
                     class="flex h-9 items-center gap-1.5 rounded-xl border border-white/10 bg-[#131c2e] px-2.5 text-xs font-semibold text-slate-200 active:scale-95">
                     <span id="user-initials" class="text-orange-300">AD</span>
                     <span class="text-slate-400">☰</span>
@@ -965,7 +1001,7 @@
             <span class="text-base leading-none">📅</span>
             <span>Meniu</span>
           </button>
-          <button type="button" onclick="toggleMobileMoreMenu()"
+          <button type="button" data-mobile-more-trigger="true" aria-expanded="false" aria-controls="mobile-more-sheet" onclick="toggleMobileMoreMenu()"
             class="flex flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 text-[11px] font-medium text-slate-300">
             <span class="text-base leading-none">•••</span>
             <span>Mai mult</span>
@@ -975,12 +1011,12 @@
     </div>
 
     <!-- PANOU MOBIL „MAI MULT” -->
-    <div id="mobile-more-sheet" onclick="if(event.target===this)toggleMobileMoreMenu(false)"
+    <div id="mobile-more-sheet" role="presentation" aria-hidden="true" onclick="if(event.target===this)toggleMobileMoreMenu(false)"
       class="fixed inset-0 z-50 hidden items-end bg-black/70 backdrop-blur-xs lg:hidden">
-      <div class="safe-bottom w-full rounded-t-3xl border-t border-white/10 bg-[#0f1726] p-5 text-white shadow-2xl">
+      <div role="dialog" aria-modal="true" aria-labelledby="mobile-more-title" class="safe-bottom w-full rounded-t-3xl border-t border-white/10 bg-[#0f1726] p-5 text-white shadow-2xl">
         <div class="mx-auto mb-4 h-1.5 w-12 rounded-full bg-slate-700"></div>
         <div class="mb-3 flex items-center justify-between">
-          <p class="text-sm font-bold text-white">Opțiuni &amp; Rapoarte</p>
+          <p id="mobile-more-title" class="text-sm font-bold text-white">Opțiuni &amp; Rapoarte</p>
           <button type="button" onclick="toggleMobileMoreMenu(false)" class="text-xs text-slate-400 hover:text-white">
             Închide
           </button>
@@ -1027,13 +1063,34 @@
     <datalist id="known-products-datalist"></datalist>
 
     <script>
+      let mobileMoreReturnFocus = null;
+
       window.toggleMobileMoreMenu = (forceState) => {
         const sheet = document.getElementById("mobile-more-sheet");
         if (!sheet) return;
         const shouldOpen = typeof forceState === "boolean" ? forceState : sheet.classList.contains("hidden");
+        if (shouldOpen && document.activeElement?.matches?.('[data-mobile-more-trigger="true"]')) {
+          mobileMoreReturnFocus = document.activeElement;
+        }
         sheet.classList.toggle("hidden", !shouldOpen);
         sheet.classList.toggle("flex", shouldOpen);
+        sheet.setAttribute("aria-hidden", String(!shouldOpen));
+        document.querySelectorAll('[data-mobile-more-trigger="true"]').forEach((button) => {
+          button.setAttribute("aria-expanded", String(shouldOpen));
+        });
+        document.body.classList.toggle("overflow-hidden", shouldOpen);
+        if (shouldOpen) sheet.querySelector("button")?.focus();
+        else {
+          mobileMoreReturnFocus?.focus();
+          mobileMoreReturnFocus = null;
+        }
       };
+
+      document.addEventListener("keydown", (event) => {
+        if (event.key === "Escape" && !document.getElementById("mobile-more-sheet")?.classList.contains("hidden")) {
+          window.toggleMobileMoreMenu(false);
+        }
+      });
 
       if ("serviceWorker" in navigator) {
         window.addEventListener("load", () => {

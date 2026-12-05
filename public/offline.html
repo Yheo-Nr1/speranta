@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="ro">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#090e18">
+  <title>Fără conexiune — Depozit Speranța</title>
+  <style>
+    :root { color-scheme: dark; font-family: Inter, system-ui, -apple-system, sans-serif; background: #080d16; color: #f8fafc; }
+    * { box-sizing: border-box; }
+    body { min-height: 100vh; min-height: 100dvh; margin: 0; display: grid; place-items: center; padding: max(24px, env(safe-area-inset-top)) 20px max(24px, env(safe-area-inset-bottom)); }
+    main { max-width: 440px; border: 1px solid #293449; border-radius: 24px; padding: 28px; background: linear-gradient(180deg, #141e31, #101828); box-shadow: 0 18px 48px #0007; }
+    .mark { width: 52px; height: 52px; border-radius: 16px; object-fit: contain; background: white; }
+    h1 { margin: 24px 0 8px; font-size: 24px; line-height: 1.2; }
+    p { color: #cbd5e1; font-size: 15px; line-height: 1.6; }
+    button { width: 100%; min-height: 48px; margin-top: 12px; border: 0; border-radius: 14px; background: #f97316; color: white; font-size: 16px; font-weight: 700; cursor: pointer; touch-action: manipulation; }
+    button:focus-visible { outline: 2px solid white; outline-offset: 3px; }
+  </style>
+</head>
+<body>
+  <main>
+    <img class="mark" src="/icons/icon-192.png" alt="Depozit Speranța">
+    <h1>Ești fără conexiune</h1>
+    <p>Conectează-te la internet pentru autentificare și sincronizarea stocurilor, cumpărăturilor și rapoartelor.</p>
+    <button type="button" onclick="location.reload()">Încearcă din nou</button>
+  </main>
+</body>
+</html>
