@@ -5,17 +5,65 @@ service cloud.firestore {
       return request.auth != null;
     }
 
+    function emailProfileId() {
+      return request.auth.token.email.lower().replace('[^a-z0-9]', '_');
+    }
+
+    function hasManagerRole(profile) {
+      return profile.rol is string && profile.rol in ['admin', 'manager'];
+    }
+
+    function canReadOwnEmailProfile(userId) {
+      return request.auth.token.email is string && userId == emailProfileId() &&
+        (!exists(/databases/$(database)/documents/utilizatori/$(userId)) ||
+          (resource.data.email is string &&
+            resource.data.email.lower() == request.auth.token.email.lower()));
+    }
+
     function isManager() {
       return signedIn() && (
-        request.auth.token.email.matches('^vero@.*$') ||
+        request.auth.token.admin == true ||
         (exists(/databases/$(database)/documents/utilizatori/$(request.auth.uid)) &&
-          get(/databases/$(database)/documents/utilizatori/$(request.auth.uid)).data.rol in ['admin', 'manager'])
+          hasManagerRole(get(/databases/$(database)/documents/utilizatori/$(request.auth.uid)).data)) ||
+        (request.auth.token.email is string &&
+          exists(/databases/$(database)/documents/utilizatori/$(emailProfileId())) &&
+          get(/databases/$(database)/documents/utilizatori/$(emailProfileId())).data.email.lower() == request.auth.token.email.lower() &&
+          hasManagerRole(get(/databases/$(database)/documents/utilizatori/$(emailProfileId())).data))
       );
     }
 
+    function validProfileFields(data) {
+      return data.keys().hasOnly(['email', 'nume', 'rol', 'actualizat_de', 'actualizat_la']) &&
+        data.rol is string && data.rol in ['admin', 'manager', 'cumparaturi'] &&
+        data.email is string && data.email.size() <= 254 &&
+        data.nume is string && data.nume.size() <= 100 &&
+        data.actualizat_la is timestamp;
+    }
+
     match /utilizatori/{userId} {
-      allow read: if signedIn() && request.auth.uid == userId;
-      allow write: if false;
+      allow get: if isManager() ||
+        (signedIn() && userId == request.auth.uid) ||
+        (signedIn() && canReadOwnEmailProfile(userId));
+      allow list: if isManager();
+
+      allow create: if isManager() && validProfileFields(request.resource.data) ||
+        (signedIn() && userId == request.auth.uid &&
+          request.resource.data.keys().hasOnly(['email', 'nume', 'rol', 'actualizat_la']) &&
+          request.resource.data.email == request.auth.token.email &&
+          request.resource.data.nume is string && request.resource.data.nume.size() <= 100 &&
+          request.resource.data.rol == 'cumparaturi' &&
+          request.resource.data.actualizat_la is timestamp);
+
+      allow update: if isManager() && validProfileFields(request.resource.data) ||
+        (signedIn() && userId == request.auth.uid &&
+          request.resource.data.rol == resource.data.rol &&
+          request.resource.data.rol == 'cumparaturi' &&
+          request.resource.data.email == request.auth.token.email &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['email', 'nume', 'actualizat_la']) &&
+          request.resource.data.nume is string && request.resource.data.nume.size() <= 100 &&
+          request.resource.data.actualizat_la is timestamp);
+
+      allow delete: if isManager();
     }
 
     match /dispozitive_push/{deviceKey} {

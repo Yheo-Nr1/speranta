@@ -29,13 +29,19 @@ import {
   mergeOcrPasses
 } from "./invoice-parser.js";
 
-const VISION_INVOICE_ENDPOINT = "/api/scan-invoice";
-const PUSH_API_ENDPOINT = "/api/send-push";
+const IS_NATIVE_APP = Boolean(window.Capacitor?.isNativePlatform?.());
+const FIREBASE_FUNCTIONS_ORIGIN = "https://europe-west1-speranta-bulboaca.cloudfunctions.net";
+const VISION_INVOICE_ENDPOINT = IS_NATIVE_APP
+  ? `${FIREBASE_FUNCTIONS_ORIGIN}/scanInvoice`
+  : "/api/scan-invoice";
+const PUSH_API_ENDPOINT = IS_NATIVE_APP
+  ? `${FIREBASE_FUNCTIONS_ORIGIN}/sendPush`
+  : "/api/send-push";
 const FCM_VAPID_KEY = "BP2Sb7O6rUsfaH70q7bgcNy5xhvZfW4wKFCKoDvbEAYdeAu7cW-HclobZjrSO0j5HNniZSvPfL_0WSA88cv6Rg8";
+const NATIVE_PUSH = window.capacitorPushNotifications?.PushNotifications;
 
 // --- STARE GLOBALĂ ---
 let isAdmin = false;
-let isLocalAdminSession = false;
 let currentUserName = "Utilizator";
 let allProvizii = [];
 let shoppingItems = [];
@@ -51,7 +57,6 @@ let unsubUsersList = null;
 let invoicePreviewUrl = null;
 let sharedOcrWorker = null;
 let realtimeListenerState = { pantry: false, shopping: false, usage: false };
-const LOCAL_ADMIN_SESSION_KEY = "depozit_speranta_local_admin_v1";
 
 window.extractedInvoiceItems = [{ nume: "", cantitate: 1, unitate: "kg" }];
 
@@ -366,61 +371,138 @@ function updateKnownProductsDatalist() {
 }
 
 // --- NOTIFICĂRI PUSH PE BAZĂ DE ID (MANAGER -> CUMPARATOR) ---
-async function registerDeviceTokenForId(userId) {
+let nativePushListenersReady = false;
+let nativeRegistrationResolve = null;
+
+async function persistPushTokenForRole(role, token) {
+  const user = auth.currentUser;
+  if (!user || !token || !["manager", "cumparator"].includes(role)) return false;
+
+  let installationId;
+  const installationKey = `depozit_speranta_push_installation_${user.uid}_${role}`;
   try {
-    if (!("Notification" in window) || !("serviceWorker" in navigator) || !messaging) return false;
-    if (!FCM_VAPID_KEY || Notification.permission !== "granted" || !auth.currentUser) return false;
-
-    const swReg = await navigator.serviceWorker.register("/sw.js");
-    if (!swReg) return false;
-
-    const token = await getToken(messaging, {
-      vapidKey: FCM_VAPID_KEY,
-      serviceWorkerRegistration: swReg
-    });
-
-    if (!token) return false;
-
-    let installationId;
-    const installationKey = `depozit_speranta_push_installation_${userId}`;
-    try {
-      installationId = localStorage.getItem(installationKey);
-      if (!installationId) {
-        installationId = globalThis.crypto?.randomUUID?.() || `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
-        localStorage.setItem(installationKey, installationId);
-      }
-    } catch {
+    installationId = localStorage.getItem(installationKey);
+    if (!installationId) {
       installationId = globalThis.crypto?.randomUUID?.() || `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+      localStorage.setItem(installationKey, installationId);
+    }
+  } catch {
+    installationId = globalThis.crypto?.randomUUID?.() || `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+  }
+
+  await setDoc(
+    doc(db, "dispozitive_push", `${role}_${installationId}`),
+    { role, uid: user.uid, fcmToken: token, actualizat_la: Timestamp.now() },
+    { merge: true }
+  );
+  return true;
+}
+
+async function ensureNativePushListeners() {
+  if (!NATIVE_PUSH) return false;
+  if (nativePushListenersReady) return true;
+
+  await NATIVE_PUSH.addListener("registration", async ({ value }) => {
+    let registered = false;
+    try {
+      const role = isAdmin ? "manager" : "cumparator";
+      registered = await persistPushTokenForRole(role, value);
+    } catch (err) {
+      console.warn("Tokenul push nu a putut fi salvat:", err);
+    }
+    nativeRegistrationResolve?.(registered);
+    nativeRegistrationResolve = null;
+  });
+  await NATIVE_PUSH.addListener("registrationError", (error) => {
+    console.warn("Înregistrarea push native a eșuat:", error);
+    nativeRegistrationResolve?.(false);
+    nativeRegistrationResolve = null;
+  });
+  await NATIVE_PUSH.addListener("pushNotificationReceived", (notification) => {
+    const title = notification?.title || "Depozit Speranța";
+    const body = notification?.body || "Ai o actualizare în lista de cumpărături.";
+    if (typeof window.showNotice === "function") window.showNotice(`${title}: ${body}`, "success");
+  });
+  await NATIVE_PUSH.addListener("pushNotificationActionPerformed", ({ notification }) => {
+    const tab = notification?.data?.tab === "cumparaturi" ? "cumparaturi" : "cumparaturi";
+    if (auth.currentUser && typeof window.switchTab === "function") window.switchTab(tab);
+  });
+
+  try {
+    await NATIVE_PUSH.createChannel({
+      id: "depozit-updates",
+      name: "Actualizări Depozit",
+      description: "Actualizări despre lista de cumpărături",
+      importance: 4,
+      visibility: 0,
+      sound: "default",
+      vibration: true
+    });
+  } catch (err) {
+    // iOS does not use Android notification channels.
+    console.debug("Canalul Android de notificări nu a fost creat:", err);
+  }
+
+  nativePushListenersReady = true;
+  return true;
+}
+
+async function registerDeviceTokenForId(role, { askPermission = false } = {}) {
+  try {
+    if (!auth.currentUser) return false;
+
+    if (IS_NATIVE_APP) {
+      if (!await ensureNativePushListeners()) return false;
+      let permission = await NATIVE_PUSH.checkPermissions();
+      if (permission.receive !== "granted" && askPermission) {
+        permission = await NATIVE_PUSH.requestPermissions();
+      }
+      if (permission.receive !== "granted") return false;
+
+      const tokenSaved = new Promise((resolve) => {
+        nativeRegistrationResolve = resolve;
+        setTimeout(() => {
+          if (nativeRegistrationResolve === resolve) {
+            nativeRegistrationResolve = null;
+            resolve(false);
+          }
+        }, 15000);
+      });
+      await NATIVE_PUSH.register();
+      return await tokenSaved;
     }
 
-    await setDoc(
-      doc(db, "dispozitive_push", `${String(userId).toLowerCase()}_${installationId}`),
-      {
-        role: String(userId).toLowerCase(),
-        uid: auth.currentUser.uid,
-        fcmToken: token,
-        actualizat_la: Timestamp.now()
-      },
-      { merge: true }
-    );
-    return true;
+    if (!("Notification" in window) || !("serviceWorker" in navigator) || !messaging) return false;
+    if (!FCM_VAPID_KEY || Notification.permission !== "granted") return false;
+    const swReg = await navigator.serviceWorker.register("/sw.js");
+    const token = await getToken(messaging, { vapidKey: FCM_VAPID_KEY, serviceWorkerRegistration: swReg });
+    return await persistPushTokenForRole(role, token);
   } catch (err) {
     console.warn("Nu s-a putut înregistra token-ul FCM:", err);
+    nativeRegistrationResolve?.(false);
+    nativeRegistrationResolve = null;
     return false;
   }
 }
 
 window.enablePushNotifications = async () => {
+  if (!auth.currentUser) {
+    return window.showNotice("Intră în cont cu utilizatorul tău pentru a activa notificările.", "error");
+  }
+
+  if (IS_NATIVE_APP) {
+    const registered = await registerDeviceTokenForId(isAdmin ? "manager" : "cumparator", { askPermission: true });
+    if (registered) window.showNotice("Notificările sunt activate pe acest dispozitiv.", "success");
+    else window.showNotice("Nu s-a putut activa notificarea. Verifică permisiunea din setările telefonului și încearcă din nou.", "error");
+    return;
+  }
+
   if (!("Notification" in window) || !("serviceWorker" in navigator)) {
     return window.showNotice("Acest browser nu acceptă notificări push.", "error");
   }
   if (!messaging) {
     return window.showNotice("Notificările nu sunt disponibile în acest browser. Actualizează-l sau încearcă din nou mai târziu.", "error");
   }
-  if (!auth.currentUser || isLocalAdminSession) {
-    return window.showNotice("Intră în cont cu utilizatorul tău pentru a activa notificările.", "error");
-  }
-
   const isIos = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
     (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
   const isInstalled = window.matchMedia("(display-mode: standalone)").matches || window.navigator.standalone === true;
@@ -487,9 +569,9 @@ function updateConnectionStatus() {
   if (!navigator.onLine) {
     dot.className = "h-1.5 w-1.5 shrink-0 rounded-full bg-amber-400";
     text.textContent = "Mod offline · se sincronizează la reconectare";
-  } else if (synced || isLocalAdminSession) {
+  } else if (synced) {
     dot.className = "h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-400";
-    text.textContent = isLocalAdminSession ? "Sesiune Super-Admin activă" : "Sincronizat în timp real";
+    text.textContent = "Sincronizat în timp real";
   } else {
     dot.className = "h-1.5 w-1.5 shrink-0 rounded-full bg-amber-400";
     text.textContent = "Se conectează la baza de date…";
@@ -573,9 +655,8 @@ document.getElementById("reset-password-btn")?.addEventListener("click", async (
   }
 });
 
-async function activateAuthenticatedUi({ adminFlag, displayName, localSession = false }) {
+async function activateAuthenticatedUi({ adminFlag, displayName }) {
   isAdmin = Boolean(adminFlag);
-  isLocalAdminSession = Boolean(localSession);
   currentUserName = displayName || (isAdmin ? "Admin Speranța" : "Utilizator");
 
   welcomeScreen?.classList.add("hidden");
@@ -657,23 +738,7 @@ loginForm?.addEventListener("submit", async (e) => {
   if (submitBtn) submitBtn.disabled = true;
 
   try {
-    if (emailOrUser.toLowerCase() === "admin" && password === "admin") {
-      try {
-        sessionStorage.setItem(LOCAL_ADMIN_SESSION_KEY, "1");
-      } catch {}
-      await activateAuthenticatedUi({
-        adminFlag: true,
-        displayName: "Admin Speranța",
-        localSession: true
-      });
-      window.showNotice("Autentificat ca Admin (putere deplină).", "success");
-      return;
-    }
-
     await signInWithEmailAndPassword(auth, emailOrUser, password);
-    try {
-      sessionStorage.removeItem(LOCAL_ADMIN_SESSION_KEY);
-    } catch {}
     window.showNotice("Ai intrat în Depozit Speranța.", "success");
   } catch (err) {
     const msg = getFriendlyFirebaseError(err);
@@ -689,9 +754,6 @@ loginForm?.addEventListener("submit", async (e) => {
 
 document.getElementById("logout-btn")?.addEventListener("click", async () => {
   try {
-    sessionStorage.removeItem(LOCAL_ADMIN_SESSION_KEY);
-  } catch {}
-  try {
     [unsubProvizii, unsubShopping, unsubUsageHistory, unsubMenuSettings, unsubUsersList].forEach((fn) => fn?.());
     unsubProvizii = unsubShopping = unsubUsageHistory = unsubMenuSettings = unsubUsersList = null;
     if (auth.currentUser) {
@@ -699,7 +761,6 @@ document.getElementById("logout-btn")?.addEventListener("click", async () => {
     }
   } finally {
     isAdmin = false;
-    isLocalAdminSession = false;
     appScreen?.classList.add("hidden");
     loginScreen?.classList.add("hidden");
     welcomeScreen?.classList.remove("hidden");
@@ -708,50 +769,56 @@ document.getElementById("logout-btn")?.addEventListener("click", async () => {
 });
 
 async function resolveUserRole(user) {
-  const userEmail = (user.email || "").toLowerCase();
+  const userEmail = String(user.email || "").trim().toLowerCase();
+  const emailDocId = userEmail.replace(/[^a-z0-9]/g, "_");
+  let uidProfileData = null;
+  let emailProfileData = null;
+  let profileData = null;
+  let hasAdminClaim = false;
   try {
-    const profileRef = doc(db, "utilizatori", user.uid);
-    const profileSnap = await getDoc(profileRef);
-    if (profileSnap.exists()) {
-      const data = profileSnap.data();
-      const roleVal = String(data.rol || "").toLowerCase();
-      return {
-        isAdmin: roleVal === "admin" || roleVal === "manager" || userEmail.startsWith("vero@") || userEmail.startsWith("admin@"),
-        displayName: data.nume || user.displayName || user.email || "Utilizator"
-      };
+    const tokenResult = await user.getIdTokenResult();
+    hasAdminClaim = tokenResult.claims?.admin === true;
+    const profileSnap = await getDoc(doc(db, "utilizatori", user.uid));
+    if (profileSnap.exists()) uidProfileData = profileSnap.data();
+    if (emailDocId) {
+      const managedProfileSnap = await getDoc(doc(db, "utilizatori", emailDocId));
+      if (managedProfileSnap.exists()) {
+        const managedProfile = managedProfileSnap.data();
+        if (String(managedProfile.email || "").trim().toLowerCase() === userEmail) emailProfileData = managedProfile;
+      }
     }
-    await setDoc(
-      profileRef,
-      {
-        email: user.email || "",
-        nume: user.displayName || (user.email ? user.email.split("@")[0] : "Utilizator"),
-        rol: userEmail.startsWith("vero@") || userEmail.startsWith("admin@") ? "admin" : "cumparaturi",
-        actualizat_la: Timestamp.now()
-      },
-      { merge: true }
-    );
   } catch (err) {
     console.error("Nu s-a putut citi rolul utilizatorului:", err);
   }
 
-  const fallbackAdmin = userEmail.startsWith("vero@") || userEmail.startsWith("admin@");
+  const uidRole = String(uidProfileData?.rol || "").toLowerCase();
+  profileData = ["admin", "manager"].includes(uidRole)
+    ? uidProfileData
+    : emailProfileData || uidProfileData;
+
+  if (!uidProfileData && !emailProfileData && !hasAdminClaim) {
+    try {
+      await setDoc(doc(db, "utilizatori", user.uid), {
+        email: user.email || "",
+        nume: user.displayName || (user.email ? user.email.split("@")[0] : "Utilizator"),
+        rol: "cumparaturi",
+        actualizat_la: Timestamp.now()
+      }, { merge: true });
+    } catch (err) {
+      console.warn("Profilul de cumpărături nu a putut fi inițializat:", err);
+    }
+  }
+
+  const roleVal = String(profileData?.rol || "").toLowerCase();
+  const isManager = hasAdminClaim || roleVal === "admin" || roleVal === "manager";
   return {
-    isAdmin: fallbackAdmin,
-    displayName: fallbackAdmin
-      ? "Admin Speranța"
-      : userEmail.startsWith("vlad@")
-      ? "Vlad (Cumpărături)"
-      : user.email || "Utilizator"
+    isAdmin: isManager,
+    displayName: profileData?.nume || user.displayName || (isManager ? "Manager Speranța" : user.email || "Utilizator")
   };
 }
 
 onAuthStateChanged(auth, async (user) => {
-  let hasLocalAdmin = false;
-  try {
-    hasLocalAdmin = sessionStorage.getItem(LOCAL_ADMIN_SESSION_KEY) === "1";
-  } catch {}
-
-  if (!user && !hasLocalAdmin) {
+  if (!user) {
     [unsubProvizii, unsubShopping, unsubUsageHistory, unsubMenuSettings, unsubUsersList].forEach((unsubscribe) => unsubscribe?.());
     unsubProvizii = unsubShopping = unsubUsageHistory = unsubMenuSettings = unsubUsersList = null;
     realtimeListenerState = { pantry: false, shopping: false, usage: false };
@@ -760,20 +827,10 @@ onAuthStateChanged(auth, async (user) => {
     return;
   }
 
-  if (hasLocalAdmin && !user) {
-    await activateAuthenticatedUi({
-      adminFlag: true,
-      displayName: "Admin Speranța",
-      localSession: true
-    });
-    return;
-  }
-
   const roleInfo = await resolveUserRole(user);
   await activateAuthenticatedUi({
     adminFlag: roleInfo.isAdmin,
-    displayName: roleInfo.displayName,
-    localSession: false
+    displayName: roleInfo.displayName
   });
 });
 
@@ -838,6 +895,10 @@ function renderUsersRoleTable(users) {
 
 window.changeUserRole = async (userId, nextRole) => {
   if (!isAdmin) return window.showNotice("Doar Adminul poate schimba drepturile altor persoane.", "error");
+  const ownEmailDocId = String(auth.currentUser?.email || "").trim().toLowerCase().replace(/[^a-z0-9]/g, "_");
+  if (userId === auth.currentUser?.uid || userId === ownEmailDocId) {
+    return window.showNotice("Nu poți schimba propriul rol de manager din această listă.", "error");
+  }
   try {
     await setDoc(
       doc(db, "utilizatori", userId),
@@ -1592,14 +1653,19 @@ function normalizeInvoiceDate(value) {
 
 async function scanInvoiceWithMultimodalApi(file, setProgress) {
   setProgress("Analiză multimodală factură...", 30);
+  if (!auth.currentUser) throw new Error("Intră în cont înainte să scanezi o factură.");
   const base64Data = await fileToBase64(file);
+  const idToken = await auth.currentUser.getIdToken();
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 18000);
+  const timer = setTimeout(() => controller.abort(), 30000);
 
   try {
     const resp = await fetch(VISION_INVOICE_ENDPOINT, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${idToken}`
+      },
       body: JSON.stringify({
         imageBase64: base64Data,
         mimeType: file.type || "image/jpeg"

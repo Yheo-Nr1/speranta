@@ -6,6 +6,14 @@ import admin from "firebase-admin";
 if (!admin.apps.length) admin.initializeApp();
 
 const GEMINI_API_KEY = defineSecret("GEMINI_API_KEY");
+const ALLOWED_APP_ORIGINS = [
+  "https://speranta-bulboaca.web.app",
+  "https://speranta-bulboaca.firebaseapp.com",
+  "https://speranta-nine.vercel.app",
+  "https://localhost",
+  "http://localhost",
+  "capacitor://localhost"
+];
 
 const invoiceSchema = {
   type: Type.OBJECT,
@@ -55,6 +63,56 @@ function isTransientBusyError(err) {
   );
 }
 
+async function hasManagerAccess(user) {
+  if (user.admin === true) return true;
+  const db = admin.firestore();
+  const uidProfile = await db.collection("utilizatori").doc(user.uid).get();
+  const uidRole = String(uidProfile.data()?.rol || "").toLowerCase();
+  if (["admin", "manager"].includes(uidRole)) return true;
+
+  const email = String(user.email || "").trim().toLowerCase();
+  if (!email) return false;
+  const emailProfile = await db.collection("utilizatori").doc(email.replace(/[^a-z0-9]/g, "_")).get();
+  return String(emailProfile.data()?.email || "").trim().toLowerCase() === email &&
+    ["admin", "manager"].includes(String(emailProfile.data()?.rol || "").toLowerCase());
+}
+
+async function verifyManagerRequest(req) {
+  const authorization = String(req.headers.authorization || "");
+  const match = authorization.match(/^Bearer\s+(.+)$/i);
+  if (!match) return { status: 401, error: "Autentifică-te pentru a continua." };
+  try {
+    const user = await admin.auth().verifyIdToken(match[1]);
+    return await hasManagerAccess(user) ? { user } : { status: 403, error: "Doar un manager poate folosi această funcție." };
+  } catch (err) {
+    if (String(err?.code || "").startsWith("auth/")) return { status: 401, error: "Sesiunea a expirat. Intră din nou în cont." };
+    throw err;
+  }
+}
+
+async function enforceInvoiceScanLimit(uid) {
+  const db = admin.firestore();
+  const ref = db.collection("invoice_scan_limits").doc(uid);
+  const now = Date.now();
+  const windowMs = 60 * 60 * 1000;
+  const maximumPerHour = 30;
+  await db.runTransaction(async (transaction) => {
+    const snapshot = await transaction.get(ref);
+    const windowStart = Number(snapshot.data()?.windowStartMs || 0);
+    const count = Number(snapshot.data()?.count || 0);
+    if (!snapshot.exists || now - windowStart >= windowMs) {
+      transaction.set(ref, { windowStartMs: now, count: 1 });
+      return;
+    }
+    if (count >= maximumPerHour) {
+      const error = new Error("Ai atins limita temporară de scanări. Încearcă din nou peste puțin timp.");
+      error.code = "resource-exhausted";
+      throw error;
+    }
+    transaction.update(ref, { count: count + 1 });
+  });
+}
+
 async function callGeminiWithRetryAndFallback(apiKey, imageBase64, mimeType) {
   const ai = new GoogleGenAI({ apiKey });
   const models = ["gemini-2.5-flash", "gemini-2.5-flash-lite"];
@@ -101,19 +159,30 @@ export const scanInvoice = onRequest(
     secrets: [GEMINI_API_KEY],
     timeoutSeconds: 60,
     memory: "512MiB",
-    cors: true
+    maxInstances: 5,
+    cors: ALLOWED_APP_ORIGINS
   },
   async (req, res) => {
     if (req.method !== "POST") return res.status(405).json({ error: "Method not allowed" });
     try {
+      const access = await verifyManagerRequest(req);
+      if (!access.user) return res.status(access.status).json({ error: access.error });
       const { imageBase64, mimeType } = req.body || {};
-      if (!imageBase64) return res.status(400).json({ error: "Missing imageBase64" });
+      if (typeof imageBase64 !== "string" || !imageBase64) return res.status(400).json({ error: "Missing imageBase64" });
+      if (imageBase64.length > 7 * 1024 * 1024 || !/^[A-Za-z0-9+/]*={0,2}$/.test(imageBase64)) {
+        return res.status(413).json({ error: "Imaginea este prea mare sau nu are un format valid." });
+      }
+      const safeMimeType = String(mimeType || "image/jpeg").toLowerCase();
+      if (!["image/jpeg", "image/png", "image/webp", "image/heic", "image/heif"].includes(safeMimeType)) {
+        return res.status(415).json({ error: "Formatul imaginii nu este acceptat." });
+      }
+      await enforceInvoiceScanLimit(access.user.uid);
       const apiKey = GEMINI_API_KEY.value() || process.env.GEMINI_API_KEY;
-      const result = await callGeminiWithRetryAndFallback(apiKey, imageBase64, mimeType);
+      const result = await callGeminiWithRetryAndFallback(apiKey, imageBase64, safeMimeType);
       return res.status(200).json(result);
     } catch (err) {
       console.error("scanInvoice error:", err);
-      const statusCode = isTransientBusyError(err) ? 503 : 500;
+      const statusCode = err?.code === "resource-exhausted" ? 429 : isTransientBusyError(err) ? 503 : 500;
       return res.status(statusCode).json({ error: err?.message || "Scan failed" });
     }
   }
@@ -122,11 +191,7 @@ export const scanInvoice = onRequest(
 export const sendPush = onRequest(
   {
     region: "europe-west1",
-    cors: [
-      "https://speranta-bulboaca.web.app",
-      "https://speranta-bulboaca.firebaseapp.com",
-      "https://speranta-nine.vercel.app"
-    ],
+    cors: ALLOWED_APP_ORIGINS,
     timeoutSeconds: 30,
     maxInstances: 5
   },
@@ -134,15 +199,8 @@ export const sendPush = onRequest(
     if (req.method !== "POST") return res.status(405).json({ error: "Metoda nu este acceptată." });
 
     try {
-      const authorization = String(req.headers.authorization || "");
-      const match = authorization.match(/^Bearer\s+(.+)$/i);
-      if (!match) return res.status(401).json({ error: "Autentifică-te pentru a trimite notificări." });
-
-      const user = await admin.auth().verifyIdToken(match[1]);
-      const profile = await admin.firestore().collection("utilizatori").doc(user.uid).get();
-      const role = String(profile.data()?.rol || "").toLowerCase();
-      const isManager = /^vero@/i.test(user.email || "") || role === "admin" || role === "manager";
-      if (!isManager) return res.status(403).json({ error: "Doar un manager poate trimite notificări." });
+      const access = await verifyManagerRequest(req);
+      if (!access.user) return res.status(access.status).json({ error: access.error });
 
       const { targetId = "cumparator", title = "Depozit Speranța", body = "Lista de cumpărături este gata.", tab = "cumparaturi" } = req.body || {};
       if (targetId !== "cumparator") return res.status(400).json({ error: "Destinatarul notificării nu este valid." });
@@ -163,9 +221,17 @@ export const sendPush = onRequest(
         const batch = tokens.slice(offset, offset + 500);
         const result = await admin.messaging().sendEachForMulticast({
           tokens: batch,
+          notification: { title: safeTitle, body: safeBody },
           data: { title: safeTitle, body: safeBody, tab: safeTab },
-          android: { priority: "high" },
-          webpush: { headers: { TTL: "86400" } }
+          android: {
+            priority: "high",
+            notification: { channelId: "depozit-updates", sound: "default", color: "#f97316" }
+          },
+          apns: { payload: { aps: { sound: "default" } } },
+          webpush: {
+            headers: { TTL: "86400" },
+            fcmOptions: { link: "https://speranta-nine.vercel.app/?tab=cumparaturi" }
+          }
         });
         sentCount += result.successCount;
         result.responses.forEach((item, index) => {

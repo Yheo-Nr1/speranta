@@ -2,8 +2,9 @@
   "appId": "md.speranta.depozit",
   "appName": "Depozit Speranța",
   "webDir": "public",
-  "server": {
-    "url": "https://speranta-nine.vercel.app/",
-    "cleartext": false
+  "plugins": {
+    "PushNotifications": {
+      "presentationOptions": ["badge", "sound", "alert"]
+    }
   }
 }

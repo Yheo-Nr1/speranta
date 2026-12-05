@@ -1086,6 +1086,9 @@
       </div>
     </div>
 
+    <script src="./vendor/capacitor.js"></script>
+    <script src="./vendor/capacitor-push-notifications.js"></script>
+
     <!-- Datalist produse cunoscute -->
     <datalist id="known-products-datalist"></datalist>
 
@@ -1119,7 +1122,7 @@
         }
       });
 
-      if ("serviceWorker" in navigator) {
+      if (!window.Capacitor?.isNativePlatform?.() && "serviceWorker" in navigator) {
         window.addEventListener("load", () => {
           navigator.serviceWorker.register("/sw.js").catch(() => {});
         });

@@ -11,6 +11,9 @@ try {
   });
 
   firebase.messaging().onBackgroundMessage((payload) => {
+    // FCM displays notification payloads itself while the PWA is in the background.
+    // Showing them again here creates duplicate notifications.
+    if (payload.notification) return;
     const title = payload.data?.title || "Depozit Speranța";
     const body = payload.data?.body || "Ai o actualizare în lista de cumpărături.";
     const tab = payload.data?.tab || "cumparaturi";
@@ -38,13 +41,15 @@ self.addEventListener("notificationclick", (event) => {
   );
 });
 
-const CACHE_NAME = "depozit-speranta-v2";
+const CACHE_NAME = "depozit-speranta-v3";
 const STATIC_ASSETS = [
   "/",
   "/index.html",
   "/offline.html",
   "/manifest.json",
   "/app.js",
+  "/vendor/capacitor.js",
+  "/vendor/capacitor-push-notifications.js",
   "/firebase-config.js",
   "/invoice-parser.js",
   "/images/speranta-logo.jpg",

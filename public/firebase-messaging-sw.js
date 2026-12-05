@@ -13,15 +13,16 @@ firebase.initializeApp({
 const messaging = firebase.messaging();
 
 messaging.onBackgroundMessage((payload) => {
-  const title = payload.notification?.title || payload.data?.title || "Depozit Speranța";
-  const body = payload.notification?.body || payload.data?.body || "Lista de cumpărături este gata!";
+  if (payload.notification) return;
+  const title = payload.data?.title || "Depozit Speranța";
+  const body = payload.data?.body || "Lista de cumpărături este gata!";
   const tab = payload.data?.tab || "cumparaturi";
 
   self.registration.showNotification(title, {
     body,
     icon: "/images/speranta-logo.jpg",
     badge: "/images/speranta-logo.jpg",
-    data: { url: `/index.html?tab=${tab}` }
+    data: { url: `/index.html?tab=${encodeURIComponent(tab)}` }
   });
 });
 

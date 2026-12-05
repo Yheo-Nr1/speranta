@@ -1,0 +1,30 @@
+{
+  "project_info": {
+    "project_number": "390792657659",
+    "firebase_url": "https://speranta-bulboaca-default-rtdb.europe-west1.firebasedatabase.app",
+    "project_id": "speranta-bulboaca",
+    "storage_bucket": "speranta-bulboaca.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:390792657659:android:4aeab034240c118a5ece5e",
+        "android_client_info": {
+          "package_name": "md.speranta.depozit"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAVmUHuCTr8csE85o_Lz7DcOQGPng01CIQ"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
