@@ -1,238 +1,202 @@
-import { auth, db } from "./firebase-config.js";
-import { mergeDuplicateInvoiceItems, mergeOcrPasses, parseMetroInvoiceText } from "./invoice-parser.js";
+import { auth, db, messaging, getToken } from "./firebase-config.js";
 import {
   signInWithEmailAndPassword,
   sendPasswordResetEmail,
-  signOut,
-  onAuthStateChanged
+  onAuthStateChanged,
+  signOut
 } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-auth.js";
 import {
   collection,
   doc,
   getDoc,
+  getDocs,
   setDoc,
   addDoc,
-  getDocs,
   updateDoc,
   deleteDoc,
-  writeBatch,
-  runTransaction,
   onSnapshot,
   query,
   where,
   orderBy,
   limit,
-  Timestamp
+  Timestamp,
+  writeBatch,
+  runTransaction
 } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
+import {
+  parseMetroInvoiceText,
+  mergeDuplicateInvoiceItems,
+  mergeOcrPasses
+} from "./invoice-parser.js";
 
 const VISION_INVOICE_ENDPOINT = "/api/scan-invoice";
-const LOCAL_ADMIN_SESSION_KEY = "speranta_local_admin_session";
+const PUSH_API_ENDPOINT = "/api/send-push";
+const FCM_VAPID_KEY = "VAPID_KEY_DIN_FIREBASE";
 
+// --- STARE GLOBALĂ ---
 let isAdmin = false;
 let isLocalAdminSession = false;
-let currentUserName = "Admin Speranța";
+let currentUserName = "Utilizator";
 let allProvizii = [];
 let shoppingItems = [];
 let pantryCategory = "Toate produsele";
 let selectedMenuWeek = 0;
 let selectedMenuDayOffset = 0;
 let isEditingMenuDay = false;
-let sharedOcrWorker = null;
 let unsubProvizii = null;
 let unsubShopping = null;
 let unsubUsageHistory = null;
 let unsubMenuSettings = null;
 let unsubUsersList = null;
 let invoicePreviewUrl = null;
+let sharedOcrWorker = null;
 let realtimeListenerState = { pantry: false, shopping: false, usage: false };
+const LOCAL_ADMIN_SESSION_KEY = "depozit_speranta_local_admin_v1";
 
 window.extractedInvoiceItems = [{ nume: "", cantitate: 1, unitate: "kg" }];
 
-// Meniu 10 zile (40 porții) din Meniu copii 2026-2027.xlsx
+// --- MENIU IMPLICIT PE 10 ZILE (40 PORȚII) ---
 const DEFAULT_MENU_10_DAYS = [
   {
     dayNum: 1,
-    meal: "Mămăligă cu unt, Chifteluțe piept de pui, Sos alb, Salată varză & mazăre, Pâine, Ceai cu lămâie",
+    meal: "Supă de pui cu fidea și crupe de orez, Ceai negru, Biscuiți",
     items: [
-      { name: "Mălai / crupe porumb", qty40: 4, unit: "kg" },
-      { name: "Unt", qty40: 0.4, unit: "kg" },
-      { name: "Carne de pui (fileu / pulpă)", qty40: 4, unit: "kg" },
-      { name: "Ceapă", qty40: 2.2, unit: "kg" },
-      { name: "Ouă de găină", qty40: 10, unit: "buc" },
-      { name: "Ulei de floarea-soarelui", qty40: 0.9, unit: "L" },
-      { name: "Lapte pasteurizat", qty40: 0.5, unit: "L" },
-      { name: "Pesmeți măcinați", qty40: 0.2, unit: "kg" },
-      { name: "Făină de grâu", qty40: 0.25, unit: "kg" },
-      { name: "Smântână", qty40: 1, unit: "L" },
-      { name: "Varză", qty40: 2, unit: "kg" },
-      { name: "Mazăre / porumb conservat", qty40: 0.8, unit: "kg" },
-      { name: "Morcov", qty40: 0.3, unit: "kg" },
-      { name: "Lămâie", qty40: 0.35, unit: "kg" },
-      { name: "Ceai / cacao / praf de copt", qty40: 10, unit: "buc" },
-      { name: "Zahăr", qty40: 0.5, unit: "kg" },
-      { name: "Sare", qty40: 0.35, unit: "kg" }
+      { name: "Carne de pui / pulpe de pui", qty40: 3.6, unit: "kg" },
+      { name: "Fidea / paste", qty40: 1.6, unit: "kg" },
+      { name: "Orez", qty40: 0.4, unit: "kg" },
+      { name: "Cartofi", qty40: 4.4, unit: "kg" },
+      { name: "Ceapă", qty40: 0.4, unit: "kg" },
+      { name: "Morcov", qty40: 0.4, unit: "kg" },
+      { name: "Ardei dulci", qty40: 0.4, unit: "kg" },
+      { name: "Roșii / pastă tomate", qty40: 0.4, unit: "kg" },
+      { name: "Ulei de floarea-soarelui", qty40: 0.24, unit: "L" },
+      { name: "Verdețuri / leuștean", qty40: 0.2, unit: "kg" },
+      { name: "Ceai negru", qty40: 10, unit: "buc" },
+      { name: "Zahăr", qty40: 0.2, unit: "kg" },
+      { name: "Biscuiți", qty40: 2, unit: "kg" },
+      { name: "Sare", qty40: 0.1, unit: "kg" }
     ]
   },
   {
     dayNum: 2,
-    meal: "Bulgur / Terci grâu, Tocăniță legume, Bătute piept de pui, Pâine, Compot fructe uscate",
+    meal: "Pilaf cu carne de vită sau porc, Salată de varză, Ceai, Fructe",
     items: [
-      { name: "Bulgur / crupe grâu", qty40: 4.5, unit: "kg" },
-      { name: "Ceapă", qty40: 1, unit: "kg" },
-      { name: "Morcov", qty40: 1, unit: "kg" },
-      { name: "Ardei dulci", qty40: 0.5, unit: "kg" },
-      { name: "Roșii / pastă tomate", qty40: 1.02, unit: "kg" },
-      { name: "Ulei de floarea-soarelui", qty40: 1.2, unit: "L" },
-      { name: "Carne de pui (fileu / pulpă)", qty40: 5, unit: "kg" },
-      { name: "Făină de grâu", qty40: 0.5, unit: "kg" },
-      { name: "Ouă de găină", qty40: 15, unit: "buc" },
-      { name: "Fructe / fructe uscate", qty40: 1.5, unit: "kg" },
-      { name: "Zahăr", qty40: 0.5, unit: "kg" },
-      { name: "Sare", qty40: 0.3, unit: "kg" }
+      { name: "Carne de porc / vită", qty40: 3, unit: "kg" },
+      { name: "Orez", qty40: 3.6, unit: "kg" },
+      { name: "Ceapă", qty40: 0.6, unit: "kg" },
+      { name: "Morcov", qty40: 0.6, unit: "kg" },
+      { name: "Varză albă", qty40: 4, unit: "kg" },
+      { name: "Ulei de floarea-soarelui", qty40: 0.3, unit: "L" },
+      { name: "Ceai / cacao", qty40: 10, unit: "buc" },
+      { name: "Fructe / mere", qty40: 4, unit: "kg" },
+      { name: "Sare", qty40: 0.1, unit: "kg" }
     ]
   },
   {
     dayNum: 3,
-    meal: "Paste făinoase cu unt & cașcaval, Pulpe coapte, Salată morcov & țelină, Pâine, Ceai negru",
+    meal: "Borș de legume cu cartofi și orez, Chiftele la cuptor, Compot",
     items: [
-      { name: "Paste făinoase / fidea", qty40: 4, unit: "kg" },
-      { name: "Unt", qty40: 0.4, unit: "kg" },
-      { name: "Lapte pasteurizat", qty40: 1, unit: "L" },
-      { name: "Brânză / cașcaval", qty40: 1, unit: "kg" },
-      { name: "Carne de pui (fileu / pulpă)", qty40: 7, unit: "kg" },
-      { name: "Roșii / pastă tomate", qty40: 0.3, unit: "kg" },
-      { name: "Smântână", qty40: 0.5, unit: "L" },
-      { name: "Morcov", qty40: 1, unit: "kg" },
-      { name: "Lămâie", qty40: 0.15, unit: "kg" },
-      { name: "Ulei de floarea-soarelui", qty40: 0.4, unit: "L" },
-      { name: "Ceai / cacao / praf de copt", qty40: 10, unit: "buc" },
-      { name: "Zahăr", qty40: 0.5, unit: "kg" },
-      { name: "Sare", qty40: 0.25, unit: "kg" }
+      { name: "Cartofi", qty40: 6, unit: "kg" },
+      { name: "Orez", qty40: 0.5, unit: "kg" },
+      { name: "Carne tocată (pui/porc)", qty40: 3.2, unit: "kg" },
+      { name: "Ceapă", qty40: 0.8, unit: "kg" },
+      { name: "Morcov", qty40: 0.8, unit: "kg" },
+      { name: "Sfeclă / roșii / borș acru", qty40: 2.5, unit: "L" },
+      { name: "Ouă", qty40: 12, unit: "buc" },
+      { name: "Ulei de floarea-soarelui", qty40: 0.35, unit: "L" },
+      { name: "Fructe uscate / compot", qty40: 3, unit: "kg" },
+      { name: "Sare", qty40: 0.1, unit: "kg" }
     ]
   },
   {
     dayNum: 4,
-    meal: "Fasole / Năut cu legume & porc, Salată legume proaspete, Pâine, Compot fructe uscate",
+    meal: "Mămăliguță cu tocăniță de pui și smântână, Ceai, Covrigei",
     items: [
-      { name: "Fasole / năut / mazăre uscată", qty40: 5, unit: "kg" },
-      { name: "Carne de porc", qty40: 3, unit: "kg" },
-      { name: "Ceapă", qty40: 1.3, unit: "kg" },
-      { name: "Morcov", qty40: 1, unit: "kg" },
-      { name: "Ardei dulci", qty40: 1.5, unit: "kg" },
-      { name: "Făină de grâu", qty40: 0.2, unit: "kg" },
-      { name: "Roșii / pastă tomate", qty40: 3.02, unit: "kg" },
-      { name: "Varză", qty40: 2, unit: "kg" },
-      { name: "Castraveți (proaspeți / murați)", qty40: 2, unit: "kg" },
-      { name: "Ulei de floarea-soarelui", qty40: 0.9, unit: "L" },
-      { name: "Fructe / fructe uscate", qty40: 1.5, unit: "kg" },
-      { name: "Zahăr", qty40: 0.5, unit: "kg" },
-      { name: "Sare", qty40: 0.15, unit: "kg" }
+      { name: "Mălai", qty40: 3.5, unit: "kg" },
+      { name: "Carne de pui", qty40: 3.6, unit: "kg" },
+      { name: "Smântână", qty40: 1.5, unit: "kg" },
+      { name: "Ceapă", qty40: 0.6, unit: "kg" },
+      { name: "Ardei / roșii", qty40: 1, unit: "kg" },
+      { name: "Ulei de floarea-soarelui", qty40: 0.25, unit: "L" },
+      { name: "Ceai", qty40: 10, unit: "buc" },
+      { name: "Covrigei / biscuiți", qty40: 2, unit: "kg" },
+      { name: "Sare", qty40: 0.1, unit: "kg" }
     ]
   },
   {
     dayNum: 5,
-    meal: "Piure cartofi cu unt, Friptură porc, Murături, Pâine, Ceai negru, Fructe proaspete",
+    meal: "Supă cremă de legume cu crutoane, Paste cu sos de roșii și cașcaval, Fructe",
     items: [
-      { name: "Cartofi", qty40: 15, unit: "kg" },
-      { name: "Unt", qty40: 0.4, unit: "kg" },
-      { name: "Lapte pasteurizat", qty40: 1, unit: "L" },
-      { name: "Carne de porc", qty40: 3, unit: "kg" },
-      { name: "Ceapă", qty40: 1, unit: "kg" },
-      { name: "Morcov", qty40: 1, unit: "kg" },
-      { name: "Roșii / pastă tomate", qty40: 0.3, unit: "kg" },
-      { name: "Ulei de floarea-soarelui", qty40: 0.5, unit: "L" },
-      { name: "Castraveți (proaspeți / murați)", qty40: 3, unit: "kg" },
-      { name: "Ceai / cacao / praf de copt", qty40: 10, unit: "buc" },
-      { name: "Zahăr", qty40: 0.5, unit: "kg" },
-      { name: "Fructe / fructe uscate", qty40: 6, unit: "kg" },
-      { name: "Sare", qty40: 0.2, unit: "kg" }
+      { name: "Paste", qty40: 3.6, unit: "kg" },
+      { name: "Cartofi / dovlecei / morcov", qty40: 5, unit: "kg" },
+      { name: "Roșii / pastă tomate", qty40: 1.5, unit: "kg" },
+      { name: "Cașcaval / brânză", qty40: 1.2, unit: "kg" },
+      { name: "Pâine / crutoane", qty40: 2.5, unit: "kg" },
+      { name: "Ulei de floarea-soarelui", qty40: 0.3, unit: "L" },
+      { name: "Fructe / banane", qty40: 4.5, unit: "kg" },
+      { name: "Sare", qty40: 0.1, unit: "kg" }
     ]
   },
   {
     dayNum: 6,
-    meal: "Supă cremă piept de pui & crutoane, Papanași brânză cu smântână, Pâine, Ceai cu lămâie",
+    meal: "Ciorbă de perișoare, Piure de cartofi, Salată de castraveți, Ceai",
     items: [
-      { name: "Carne de pui (fileu / pulpă)", qty40: 4, unit: "kg" },
-      { name: "Cartofi", qty40: 3, unit: "kg" },
-      { name: "Ceapă", qty40: 2.5, unit: "kg" },
-      { name: "Morcov", qty40: 2.5, unit: "kg" },
-      { name: "Ardei dulci", qty40: 1, unit: "kg" },
-      { name: "Ulei de floarea-soarelui", qty40: 0.4, unit: "L" },
-      { name: "Făină de grâu", qty40: 0.8, unit: "kg" },
-      { name: "Smântână", qty40: 2, unit: "L" },
-      { name: "Brânză / cașcaval", qty40: 2.5, unit: "kg" },
-      { name: "Ouă de găină", qty40: 15, unit: "buc" },
-      { name: "Unt", qty40: 0.36, unit: "kg" },
-      { name: "Lămâie", qty40: 0.2, unit: "kg" },
-      { name: "Ceai / cacao / praf de copt", qty40: 11.5, unit: "buc" },
-      { name: "Zahăr", qty40: 0.5, unit: "kg" },
-      { name: "Sare", qty40: 0.15, unit: "kg" }
+      { name: "Cartofi", qty40: 8, unit: "kg" },
+      { name: "Carne tocată perișoare", qty40: 3.2, unit: "kg" },
+      { name: "Lapte / unt", qty40: 1.2, unit: "L" },
+      { name: "Castraveți", qty40: 3, unit: "kg" },
+      { name: "Ceapă & morcov", qty40: 1.2, unit: "kg" },
+      { name: "Ulei de floarea-soarelui", qty40: 0.3, unit: "L" },
+      { name: "Ceai", qty40: 10, unit: "buc" },
+      { name: "Sare", qty40: 0.1, unit: "kg" }
     ]
   },
   {
     dayNum: 7,
-    meal: "Sarmale leneșe cu piept de pui, Murături, Pâine, Compot fructe uscate",
+    meal: "Tocăniță de cartofi cu carne, Murături de casă, Fructe, Biscuiți",
     items: [
-      { name: "Orez", qty40: 4.5, unit: "kg" },
-      { name: "Carne de pui (fileu / pulpă)", qty40: 3.5, unit: "kg" },
-      { name: "Varză", qty40: 3, unit: "kg" },
-      { name: "Morcov", qty40: 1, unit: "kg" },
-      { name: "Ceapă", qty40: 1, unit: "kg" },
-      { name: "Ulei de floarea-soarelui", qty40: 0.7, unit: "L" },
-      { name: "Roșii / pastă tomate", qty40: 0.5, unit: "kg" },
-      { name: "Castraveți (proaspeți / murați)", qty40: 3, unit: "kg" },
-      { name: "Fructe / fructe uscate", qty40: 1.5, unit: "kg" },
-      { name: "Zahăr", qty40: 0.5, unit: "kg" },
+      { name: "Cartofi", qty40: 7.5, unit: "kg" },
+      { name: "Carne de porc / pui", qty40: 3.2, unit: "kg" },
+      { name: "Ceapă & morcov", qty40: 1.2, unit: "kg" },
+      { name: "Pastă tomate", qty40: 0.6, unit: "kg" },
+      { name: "Murături / gogonele", qty40: 2.5, unit: "kg" },
+      { name: "Ulei de floarea-soarelui", qty40: 0.3, unit: "L" },
+      { name: "Fructe", qty40: 4, unit: "kg" },
+      { name: "Biscuiți", qty40: 2, unit: "kg" },
       { name: "Sare", qty40: 0.1, unit: "kg" }
     ]
   },
   {
     dayNum: 8,
-    meal: "Hrișcă, Chifteluțe piept de pui, Sos roșu, Salată varză & porumb, Pâine, Ceai negru",
+    meal: "Supă de legume cu găluște de griș, Orez cu legume și pui, Ceai",
     items: [
-      { name: "Hrișcă", qty40: 4.5, unit: "kg" },
-      { name: "Carne de pui (fileu / pulpă)", qty40: 4, unit: "kg" },
-      { name: "Ceapă", qty40: 2.2, unit: "kg" },
-      { name: "Morcov", qty40: 1.3, unit: "kg" },
-      { name: "Ouă de găină", qty40: 10, unit: "buc" },
-      { name: "Lapte pasteurizat", qty40: 0.5, unit: "L" },
-      { name: "Pesmeți măcinați", qty40: 0.2, unit: "kg" },
-      { name: "Roșii / pastă tomate", qty40: 0.3, unit: "kg" },
-      { name: "Făină de grâu", qty40: 0.25, unit: "kg" },
-      { name: "Varză", qty40: 2, unit: "kg" },
-      { name: "Mazăre / porumb conservat", qty40: 0.8, unit: "kg" },
-      { name: "Lămâie", qty40: 0.15, unit: "kg" },
-      { name: "Ulei de floarea-soarelui", qty40: 0.9, unit: "L" },
-      { name: "Ceai / cacao / praf de copt", qty40: 10, unit: "buc" },
-      { name: "Zahăr", qty40: 0.5, unit: "kg" },
-      { name: "Sare", qty40: 0.35, unit: "kg" }
+      { name: "Orez", qty40: 3.2, unit: "kg" },
+      { name: "Carne de pui", qty40: 3.2, unit: "kg" },
+      { name: "Griș", qty40: 0.6, unit: "kg" },
+      { name: "Ouă", qty40: 8, unit: "buc" },
+      { name: "Legume mix (mazăre, morcov, ardei)", qty40: 3.5, unit: "kg" },
+      { name: "Ulei de floarea-soarelui", qty40: 0.3, unit: "L" },
+      { name: "Ceai", qty40: 10, unit: "buc" },
+      { name: "Sare", qty40: 0.1, unit: "kg" }
     ]
   },
   {
     dayNum: 9,
-    meal: "Mazăre cu unt, Pârjoală carne de porc, Salată vinegretă, Pâine, Cacao cu lapte",
+    meal: "Borș cu fasole / cartofi, Budincă de paste cu brânză, Fructe",
     items: [
-      { name: "Fasole / năut / mazăre uscată", qty40: 5, unit: "kg" },
-      { name: "Unt", qty40: 0.4, unit: "kg" },
-      { name: "Carne de porc", qty40: 4, unit: "kg" },
-      { name: "Ceapă", qty40: 1, unit: "kg" },
-      { name: "Ouă de găină", qty40: 10, unit: "buc" },
-      { name: "Lapte pasteurizat", qty40: 9, unit: "L" },
-      { name: "Cartofi", qty40: 2.5, unit: "kg" },
-      { name: "Pesmeți măcinați", qty40: 0.2, unit: "kg" },
-      { name: "Sfeclă roșie", qty40: 2, unit: "kg" },
-      { name: "Morcov", qty40: 2, unit: "kg" },
-      { name: "Mazăre / porumb conservat", qty40: 0.8, unit: "kg" },
-      { name: "Castraveți (proaspeți / murați)", qty40: 1.5, unit: "kg" },
-      { name: "Ulei de floarea-soarelui", qty40: 0.6, unit: "L" },
-      { name: "Ceai / cacao / praf de copt", qty40: 1, unit: "buc" },
-      { name: "Zahăr", qty40: 0.5, unit: "kg" },
-      { name: "Sare", qty40: 0.25, unit: "kg" }
+      { name: "Paste", qty40: 3.4, unit: "kg" },
+      { name: "Brânză de vaci", qty40: 2.2, unit: "kg" },
+      { name: "Ouă", qty40: 12, unit: "buc" },
+      { name: "Smântână / zahăr", qty40: 1.2, unit: "kg" },
+      { name: "Cartofi & legume ciorbă", qty40: 4.5, unit: "kg" },
+      { name: "Ulei de floarea-soarelui", qty40: 0.25, unit: "L" },
+      { name: "Fructe", qty40: 4, unit: "kg" },
+      { name: "Sare", qty40: 0.1, unit: "kg" }
     ]
   },
   {
     dayNum: 10,
-    meal: "Legume înăbușite cu carne de porc, Murături, Pâine, Ceai negru, Fructe proaspete",
+    meal: "Preparat cald cu carne și legume, Ceai negru, Fructe proaspete",
     items: [
       { name: "Carne de porc", qty40: 3, unit: "kg" },
       { name: "Cartofi", qty40: 15, unit: "kg" },
@@ -302,7 +266,7 @@ function getFriendlyFirebaseError(err, fallback = "A apărut o eroare neaștepta
     return "Conexiune slabă la internet. Verifică rețeaua și încearcă din nou.";
   }
   if (code === "permission-denied") {
-    return "Operațiunea a fost blocată de regulile bazei de date.";
+    return "Nu ai permisiuni suficiente pentru această operațiune.";
   }
   if (code === "unavailable") {
     return "Serviciul este temporar indisponibil. Datele vor fi sincronizate automat.";
@@ -401,6 +365,73 @@ function updateKnownProductsDatalist() {
     .join("");
 }
 
+// --- NOTIFICĂRI PUSH PE BAZĂ DE ID (MANAGER -> CUMPARATOR) ---
+async function registerDeviceTokenForId(userId) {
+  try {
+    if (!("Notification" in window) || !("serviceWorker" in navigator)) return;
+    if (!FCM_VAPID_KEY || FCM_VAPID_KEY === "VAPID_KEY_DIN_FIREBASE") return;
+
+    const permission = await Notification.requestPermission();
+    if (permission !== "granted") return;
+
+    const swReg =
+      (await navigator.serviceWorker.getRegistration("/firebase-messaging-sw.js")) ||
+      (await navigator.serviceWorker.register("/firebase-messaging-sw.js"));
+
+    const token = await getToken(messaging, {
+      vapidKey: FCM_VAPID_KEY,
+      serviceWorkerRegistration: swReg
+    });
+
+    if (!token) return;
+
+    await setDoc(
+      doc(db, "dispozitive_push", String(userId).toLowerCase()),
+      {
+        id: String(userId).toLowerCase(),
+        fcmToken: token,
+        actualizat_la: Timestamp.now()
+      },
+      { merge: true }
+    );
+  } catch (err) {
+    console.warn("Nu s-a putut înregistra token-ul FCM:", err);
+  }
+}
+
+window.trimiteNotificareListaGata = async (targetId = "cumparator") => {
+  const remaining = shoppingItems.filter((s) => !s.cumparat && !s.taiat);
+  if (!remaining.length) {
+    return window.showNotice("Nu ai produse active pe lista de cumpărături.", "error");
+  }
+
+  const btn = document.getElementById("send-shopping-alert-btn");
+  if (btn) btn.disabled = true;
+
+  try {
+    const resp = await fetch(PUSH_API_ENDPOINT, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        targetId: String(targetId).toLowerCase(),
+        title: "Depozit Speranța",
+        body: `Lista de cumpărături este gata! (${remaining.length} produse de luat)`,
+        tab: "cumparaturi"
+      })
+    });
+
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) {
+      throw new Error(data.error || "Serverul de notificări nu a răspuns.");
+    }
+    window.showNotice(`Notificarea a fost trimisă către ID: ${targetId}!`, "success");
+  } catch (err) {
+    window.showNotice(getFriendlyFirebaseError(err, "Eroare la trimiterea notificării."), "error");
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+};
+
 // --- INDICATOR CONEXIUNE ONLINE / OFFLINE ---
 function updateConnectionStatus() {
   const dot = document.getElementById("connection-dot");
@@ -409,13 +440,13 @@ function updateConnectionStatus() {
   const needed = isAdmin ? ["pantry", "shopping", "usage"] : ["shopping"];
   const synced = navigator.onLine && needed.every((source) => realtimeListenerState[source]);
   if (!navigator.onLine) {
-    dot.className = "h-1.5 w-1.5 rounded-full bg-amber-400";
+    dot.className = "h-1.5 w-1.5 shrink-0 rounded-full bg-amber-400";
     text.textContent = "Mod offline · se sincronizează la reconectare";
   } else if (synced || isLocalAdminSession) {
-    dot.className = "h-1.5 w-1.5 rounded-full bg-emerald-400";
+    dot.className = "h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-400";
     text.textContent = isLocalAdminSession ? "Sesiune Super-Admin activă" : "Sincronizat în timp real";
   } else {
-    dot.className = "h-1.5 w-1.5 rounded-full bg-amber-400";
+    dot.className = "h-1.5 w-1.5 shrink-0 rounded-full bg-amber-400";
     text.textContent = "Se conectează la baza de date…";
   }
 }
@@ -509,12 +540,21 @@ async function activateAuthenticatedUi({ adminFlag, displayName, localSession = 
   const respInput = document.getElementById("use-responsible-input");
   if (respInput) respInput.value = currentUserName;
 
+  const bottomGrid = document.getElementById("bottom-nav-grid");
+  if (bottomGrid) {
+    bottomGrid.classList.remove("grid-cols-1", "grid-cols-2", "grid-cols-6", "grid-cols-7");
+    bottomGrid.classList.add(isAdmin ? "grid-cols-6" : "grid-cols-2");
+  }
+
+  const urlParams = new URLSearchParams(window.location.search);
+  const requestedTab = urlParams.get("tab");
+
   if (isAdmin) {
     document.querySelectorAll(".admin-only").forEach((el) => {
       el.classList.remove("hidden");
       delete el.dataset.roleHidden;
     });
-    window.switchTab("camara");
+    window.switchTab(requestedTab || "camara");
   } else {
     document.querySelectorAll(".admin-only").forEach((el) => {
       el.classList.add("hidden");
@@ -523,6 +563,8 @@ async function activateAuthenticatedUi({ adminFlag, displayName, localSession = 
     window.switchTab("cumparaturi");
   }
   updateConnectionStatus();
+
+  registerDeviceTokenForId(isAdmin ? "manager" : "cumparator");
 
   const rolePill = document.getElementById("role-pill");
   const greetingText = document.getElementById("greeting-text");
@@ -620,7 +662,6 @@ document.getElementById("logout-btn")?.addEventListener("click", async () => {
   }
 });
 
-// --- STARE AUTENTIFICARE & ROL DINAMIC DIN FIRESTORE ---
 async function resolveUserRole(user) {
   const userEmail = (user.email || "").toLowerCase();
   try {
@@ -691,7 +732,6 @@ onAuthStateChanged(auth, async (user) => {
   });
 });
 
-// --- GESTIONARE PUTERE / ROLURI ALȚI UTILIZATORI (ADMIN) ---
 function startUsersManagementListener() {
   if (unsubUsersList) {
     unsubUsersList();
@@ -752,6 +792,7 @@ function renderUsersRoleTable(users) {
 }
 
 window.changeUserRole = async (userId, nextRole) => {
+  if (!isAdmin) return window.showNotice("Doar Adminul poate schimba drepturile altor persoane.", "error");
   try {
     await setDoc(
       doc(db, "utilizatori", userId),
@@ -770,6 +811,7 @@ window.changeUserRole = async (userId, nextRole) => {
 
 window.addOrUpdateManagedUser = async (e) => {
   e.preventDefault();
+  if (!isAdmin) return;
   const emailEl = document.getElementById("new-managed-email");
   const nameEl = document.getElementById("new-managed-name");
   const roleEl = document.getElementById("new-managed-role");
@@ -799,7 +841,6 @@ window.addOrUpdateManagedUser = async (e) => {
   }
 };
 
-// --- ANTET DINAMIC + SCHIMBARE TAB ---
 window.updateModuleHeader = (tabName) => {
   const titleEl = document.getElementById("module-title");
   const subEl = document.getElementById("module-subtitle");
@@ -858,7 +899,6 @@ window.switchTab = (tabName) => {
   window.scrollTo({ top: 0, behavior: "instant" });
 };
 
-// --- LISTENERI FIRESTORE ---
 function startRealtimeListeners() {
   realtimeListenerState = { pantry: false, shopping: false, usage: !isAdmin };
   updateConnectionStatus();
@@ -974,45 +1014,35 @@ function renderUsageHistory(rows) {
   }
   list.innerHTML = rows.map((row) => {
     const date = row.data_ora?.toDate ? row.data_ora.toDate() : new Date(row.data_ora || Date.now());
-    const safeId = escapeHtml(row.id || "");
-    return `<div class="figma-panel flex items-start justify-between gap-3 p-4">
-      <div class="min-w-0 flex-1 text-sm">
+    return `<div class="figma-panel p-4">
+      <div class="text-sm">
         <span class="font-semibold text-white">${escapeHtml(row.produs_nume || "Produs")}</span>
         <span class="ml-2 font-medium text-red-300">−${Number(row.cantitate || 0)} ${escapeHtml(row.unitate || "")}</span>
         <span class="mt-2 block text-xs text-slate-300">${escapeHtml(date.toLocaleString("ro-RO"))} · ${escapeHtml(row.responsabil || "")}${row.furnizor_sau_motiv ? ` · ${escapeHtml(row.furnizor_sau_motiv)}` : ""}</span>
       </div>
-      ${
-        safeId
-          ? `<button type="button" onclick="deleteUsageEntry('${safeId}')" aria-label="Elimină activitatea" class="figma-btn-secondary min-h-10 px-2.5 text-xs text-red-300 hover:border-red-500/40">✕</button>`
-          : ""
-      }
     </div>`;
   }).join("");
 }
 
-// --- ELIMINARE ACTIVITATE / ISTORIC (FĂRĂ BLOCAJ DE PERMISIUNE) ---
-window.deleteUsageEntry = async (entryId) => {
-  if (!entryId) return;
-  try {
-    await deleteDoc(doc(db, "jurnal_trasabilitate", entryId));
-    window.showNotice("Activitatea a fost eliminată.", "success");
-  } catch (err) {
-    window.showNotice(getFriendlyFirebaseError(err, "Nu s-a putut elimina activitatea."), "error");
-  }
-};
-
 window.clearAllTraceabilityHistory = async () => {
-  const confirmed = window.confirm(
-    "Elimini toate înregistrările din istoricul de activități / trasabilitate?"
+  if (!isAdmin) {
+    return window.showNotice("Doar Adminul poate șterge istoricul.", "error");
+  }
+
+  const firstConfirm = window.confirm(
+    "PERIOADA DE PROBĂ: Sigur vrei să ștergi TOATE înregistrările din jurnalul de trasabilitate (intrări și ieșiri)?"
   );
-  if (!confirmed) return;
+  if (!firstConfirm) return;
+
+  const secondConfirm = window.confirm(
+    "Confirmare finală: Acțiunea va șterge definitiv tot istoricul din baza de date. Continui?"
+  );
+  if (!secondConfirm) return;
 
   try {
     const snap = await getDocs(collection(db, "jurnal_trasabilitate"));
     if (snap.empty) {
-      currentReportRows = [];
-      renderUsageHistory([]);
-      return window.showNotice("Nu există activități de eliminat.", "info");
+      return window.showNotice("Istoricul este deja gol.", "info");
     }
 
     const docsList = snap.docs;
@@ -1026,16 +1056,15 @@ window.clearAllTraceabilityHistory = async () => {
     renderUsageHistory([]);
     const tbody = document.getElementById("ansa-table-body");
     const summaryEl = document.getElementById("ansa-summary-text");
-    if (tbody) tbody.innerHTML = '<tr><td colspan="6" class="py-12 text-center text-sm text-slate-300">Istoricul a fost eliminat.</td></tr>';
+    if (tbody) tbody.innerHTML = '<tr><td colspan="6" class="py-12 text-center text-sm text-slate-300">Istoricul a fost șters.</td></tr>';
     if (summaryEl) summaryEl.textContent = "0 operațiuni înregistrate";
 
-    window.showNotice(`Au fost eliminate ${docsList.length} activități.`, "success");
+    window.showNotice(`Au fost șterse ${docsList.length} înregistrări din istoric.`, "success");
   } catch (err) {
-    window.showNotice(getFriendlyFirebaseError(err, "Nu s-au putut elimina activitățile."), "error");
+    window.showNotice(getFriendlyFirebaseError(err, "Nu s-a putut șterge istoricul."), "error");
   }
 };
 
-// --- GRUPARE PRODUSE PE CHEIE NORMALIZATĂ (FIFO) ---
 function getGroupedPantryProducts(itemsList) {
   const grouped = new Map();
   for (const item of itemsList) {
@@ -1077,14 +1106,13 @@ function getGroupedPantryProducts(itemsList) {
   return grouped;
 }
 
-// --- CĂMARĂ + FILTRE + MODAL LOTURI ---
 window.setPantryCategory = (cat) => {
   pantryCategory = cat;
   document.querySelectorAll(".cat-pill").forEach((btn) => {
     const active = btn.dataset.cat === cat;
     btn.className = active
-      ? "cat-pill min-h-11 shrink-0 rounded-xl border border-orange-500/30 bg-orange-500/10 px-3.5 text-xs font-medium text-orange-300"
-      : "cat-pill min-h-11 shrink-0 rounded-xl border border-[#263247] px-3.5 text-xs font-medium text-slate-300 hover:bg-slate-800";
+      ? "cat-pill min-h-10 shrink-0 rounded-xl border border-orange-500/30 bg-orange-500/10 px-3 text-xs font-medium text-orange-300"
+      : "cat-pill min-h-10 shrink-0 rounded-xl border border-[#263247] px-3 text-xs font-medium text-slate-300 hover:bg-slate-800";
   });
   window.renderProvizii();
 };
@@ -1194,18 +1222,18 @@ window.renderProvizii = () => {
     const safeUnit = escapeHtml(g.unit);
 
     container.innerHTML += `
-      <div class="figma-panel pantry-card flex flex-col justify-between p-4 sm:p-5 transition hover:border-orange-500/60">
+      <div class="figma-panel pantry-card flex flex-col justify-between p-5 transition hover:border-orange-500/60">
         <button type="button" onclick="openLotDetailsModal('${encodeURIComponent(g.key)}')" class="w-full text-left">
-          <div class="flex items-start gap-3.5 sm:gap-4">
+          <div class="flex items-start gap-4">
             <img src="${imgUrl}" alt="${safeName}" data-fallback="${FALLBACK_FOOD_SVG}"
               onerror="if(this.src!==this.dataset.fallback)this.src=this.dataset.fallback"
-              class="h-16 w-16 sm:h-[76px] sm:w-[76px] shrink-0 rounded-2xl object-cover bg-[#253228]" />
+              class="h-[72px] w-[72px] shrink-0 rounded-2xl object-cover bg-[#253228]" />
             <div class="min-w-0 flex-1">
               <span class="text-xs text-slate-300">${safeCat}</span>
-              <h3 class="mt-1 text-base sm:text-[17px] font-semibold tracking-tight text-white truncate">${safeName}</h3>
-              <div class="mt-1.5 flex flex-wrap items-baseline gap-1.5">
-                <strong class="text-lg sm:text-xl font-semibold text-white">${g.amount} <span class="text-sm font-medium">${safeUnit}</span></strong>
-                <span class="text-xs sm:text-sm text-slate-300">/ ${g.initial} ${safeUnit} inițial</span>
+              <h3 class="mt-1 text-[17px] font-semibold tracking-tight text-white truncate">${safeName}</h3>
+              <div class="mt-2 flex flex-wrap items-baseline gap-1.5">
+                <strong class="text-xl font-semibold text-white">${g.amount} <span class="text-sm font-medium">${safeUnit}</span></strong>
+                <span class="text-sm text-slate-300">/ ${g.initial} ${safeUnit} inițial</span>
               </div>
             </div>
           </div>
@@ -1214,14 +1242,14 @@ window.renderProvizii = () => {
           </div>
           <div class="mt-3.5 flex items-center justify-between gap-2 text-xs">
             <span class="text-slate-300">◷ ${escapeHtml(dateStr)}</span>
-            <span class="rounded-md px-2 py-1 ${urgent ? "bg-orange-500/10 text-orange-300" : "bg-slate-700/40 text-slate-300"}">${g.maxDays} zile</span>
+            <span class="rounded-md px-2 py-1 ${urgent ? "bg-orange-500/10 text-orange-300" : "bg-slate-700/40 text-slate-300"}">${g.maxDays} zile în cămară</span>
           </div>
         </button>
         <div class="mt-4 flex items-center justify-between gap-2 border-t border-[#253044] pt-3.5">
-          <button type="button" onclick="openLotDetailsModal('${encodeURIComponent(g.key)}')" class="min-h-10 text-xs text-slate-300 hover:text-white">
-            ${g.lots.length} ${g.lots.length === 1 ? "lot" : "loturi"}
+          <button type="button" onclick="openLotDetailsModal('${encodeURIComponent(g.key)}')" class="text-xs text-slate-300 hover:text-white">
+            ${g.lots.length} ${g.lots.length === 1 ? "lot înregistrat" : "loturi înregistrate"}
           </button>
-          <button type="button" onclick="quickConsumeProduct('${encodeURIComponent(g.key)}')" class="min-h-10 text-xs sm:text-sm font-medium text-orange-300 hover:text-orange-200">
+          <button type="button" onclick="quickConsumeProduct('${encodeURIComponent(g.key)}')" class="text-sm font-medium text-orange-300 hover:text-orange-200">
             Consumă FIFO →
           </button>
         </div>
@@ -1262,15 +1290,15 @@ window.openLotDetailsModal = (encodedKey) => {
       <div class="flex items-center gap-4">
         <img src="${getFoodPhoto(grouped.name)}" alt="${escapeHtml(grouped.name)}" data-fallback="${FALLBACK_FOOD_SVG}"
           onerror="if(this.src!==this.dataset.fallback)this.src=this.dataset.fallback"
-          class="h-16 w-16 sm:h-[76px] sm:w-[76px] rounded-2xl object-cover" />
+          class="h-[72px] w-[72px] rounded-2xl object-cover" />
         <div>
           <p class="text-xs text-slate-300">Total disponibil · ${grouped.lots.length} ${grouped.lots.length === 1 ? "lot" : "loturi"}</p>
-          <p class="mt-1.5 text-2xl sm:text-3xl font-semibold">${grouped.amount} <span class="text-lg text-emerald-300">${escapeHtml(grouped.unit)}</span></p>
+          <p class="mt-2 text-3xl font-semibold">${grouped.amount} <span class="text-lg text-emerald-300">${escapeHtml(grouped.unit)}</span></p>
         </div>
       </div>
       <div>
         <h3 class="font-semibold">Ordinea de consum FIFO</h3>
-        <p class="mt-1.5 text-sm leading-6 text-slate-300">Lotul #1 este cel mai vechi și va fi consumat primul.</p>
+        <p class="mt-2 text-sm leading-6 text-slate-300">Lotul #1 este cel mai vechi și va fi consumat primul.</p>
       </div>
       <ol class="space-y-3">
         ${grouped.lots
@@ -1286,7 +1314,7 @@ window.openLotDetailsModal = (encodedKey) => {
                     <p class="text-xs text-slate-300">Data introducerii</p>
                     <p class="mt-1 text-sm font-semibold">${escapeHtml(dt.toLocaleDateString("ro-RO", { day: "numeric", month: "long", year: "numeric" }))}</p>
                   </div>
-                  <span class="rounded-lg bg-emerald-500/10 px-3 py-1.5 text-sm sm:text-base font-semibold text-emerald-200">${rem} ${escapeHtml(grouped.unit)}</span>
+                  <span class="rounded-lg bg-emerald-500/10 px-3 py-2 text-base font-semibold text-emerald-200">${rem} ${escapeHtml(grouped.unit)}</span>
                 </div>
                 <div class="mt-3 flex flex-wrap justify-between gap-2 text-xs text-slate-300">
                   <span>Inițial: ${init} ${escapeHtml(grouped.unit)}</span>
@@ -1314,7 +1342,6 @@ window.closeLotDetailsModal = () => {
   modal?.classList.remove("flex");
 };
 
-// --- UTILIZAT (CONSUM FIFO MULTI-LOT) ---
 window.setUsageStep = (step) => {
   document.getElementById("usage-step-history")?.classList.toggle("hidden", step !== "history");
   document.getElementById("usage-step-products")?.classList.toggle("hidden", step !== "products");
@@ -1342,9 +1369,9 @@ window.renderUsageQuickLots = () => {
         class="flex min-h-24 w-full items-center gap-3 rounded-2xl border border-slate-700 bg-[#0d1625] p-3 text-left transition hover:border-orange-500">
         <img src="${getFoodPhoto(g.name)}" alt="${safeName}" data-fallback="${FALLBACK_FOOD_SVG}"
           onerror="if(this.src!==this.dataset.fallback)this.src=this.dataset.fallback"
-          class="h-16 w-16 sm:h-[76px] sm:w-[76px] shrink-0 rounded-2xl object-cover" />
+          class="h-[72px] w-[72px] shrink-0 rounded-2xl object-cover" />
         <span class="min-w-0 flex-1">
-          <span class="block text-sm font-semibold text-white truncate">${safeName}</span>
+          <span class="block text-sm font-semibold text-white">${safeName}</span>
           <span class="mt-1 block text-sm text-emerald-300">${g.amount} ${safeUnit} disponibile</span>
           <span class="mt-1 block text-xs text-slate-300">${g.lots.length} ${g.lots.length === 1 ? "lot" : "loturi"} · cel mai vechi: ${g.maxDays} zile</span>
         </span>
@@ -1395,6 +1422,7 @@ window.selectUsageProductByKey = (encodedOrRawKey) => {
 
 document.getElementById("usage-step-quantity")?.addEventListener("submit", async (e) => {
   e.preventDefault();
+  if (!isAdmin) return;
 
   const saveBtn = document.getElementById("save-usage-btn");
   const key = document.getElementById("use-product-key")?.value || "";
@@ -1465,7 +1493,6 @@ document.getElementById("usage-step-quantity")?.addEventListener("submit", async
   }
 });
 
-// --- FACTURĂ: PARSER METRO + DEDUPLICARE STRICTĂ ---
 function fileToBase64(file) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -1773,10 +1800,10 @@ window.renderExtractedInvoiceItems = () => {
     listEl.innerHTML += `
       <div class="flex flex-wrap gap-2">
         <input type="text" list="known-products-datalist" value="${escapeHtml(item.nume)}" placeholder="Nume produs (ex.: Carne de pui)" oninput="updateInvItem(${idx}, 'nume', this.value)"
-          class="figma-input min-w-40 flex-1 text-sm" />
+          class="figma-input min-w-40 flex-1" />
         <input type="number" step="0.001" min="0.001" value="${escapeHtml(item.cantitate)}" oninput="updateInvItem(${idx}, 'cantitate', this.value)"
-          class="figma-input w-24 text-sm" />
-        <select onchange="updateInvItem(${idx}, 'unitate', this.value)" class="figma-input w-24 text-sm">
+          class="figma-input w-24" />
+        <select onchange="updateInvItem(${idx}, 'unitate', this.value)" class="figma-input w-24">
           <option value="kg" ${item.unitate === "kg" ? "selected" : ""}>kg</option>
           <option value="L" ${item.unitate === "L" ? "selected" : ""}>L</option>
           <option value="buc" ${item.unitate === "buc" ? "selected" : ""}>buc</option>
@@ -1806,6 +1833,10 @@ window.removeInvItem = (idx) => {
 };
 
 window.saveInvoiceToPantry = async () => {
+  if (!isAdmin) {
+    return window.showNotice("Doar contul de Admin poate salva produse în cămară.", "error");
+  }
+
   const confirmBtn = document.getElementById("confirm-invoice-btn");
   const supplier = document.getElementById("inv-supplier")?.value.trim() || "Metro Cash & Carry";
   const invNumber = document.getElementById("inv-number")?.value.trim() || "FARA-NR";
@@ -1903,7 +1934,6 @@ window.saveInvoiceToPantry = async () => {
 
 window.renderExtractedInvoiceItems();
 
-// --- CUMPĂRĂTURI (TĂIERE DOAR PE TEXT/PRODUS + EXPORT IMAGINE PNG) ---
 document.getElementById("add-shopping-form")?.addEventListener("submit", async (e) => {
   e.preventDefault();
   const nameInput = document.getElementById("shop-item-name");
@@ -1958,7 +1988,7 @@ function renderShoppingList() {
     summaryEl.textContent = `${doneCount} din ${shoppingItems.length} produse bifate / tăiate`;
   }
   if (clearBoughtBtn) {
-    clearBoughtBtn.classList.toggle("hidden", doneCount === 0);
+    clearBoughtBtn.classList.toggle("hidden", !isAdmin || doneCount === 0);
   }
 
   box.innerHTML = "";
@@ -1974,9 +2004,9 @@ function renderShoppingList() {
     const isStruck = Boolean(item.taiat);
     const safeId = escapeHtml(item.id);
     box.innerHTML += `
-      <div class="my-2 flex min-h-16 items-center justify-between gap-2.5 rounded-2xl border ${
+      <div class="my-2 flex min-h-16 items-center justify-between gap-3 rounded-2xl border ${
         isStruck ? "border-slate-800 bg-[#0b1320]/70" : "border-white/[.07] bg-[#0e1828]"
-      } px-3.5 sm:px-4 py-3 transition hover:border-orange-500/30">
+      } px-4 py-3 transition hover:border-orange-500/30">
         <div class="flex min-w-0 flex-1 items-center gap-3">
           <input
             type="checkbox"
@@ -1994,15 +2024,19 @@ function renderShoppingList() {
               isStruck ? "text-slate-400 line-through" : "text-white"
             }">${escapeHtml(item.nume)}</span>
             <span class="mt-0.5 block text-[11px] text-slate-400">
-              ${isStruck ? "Apasă pentru a scoate tăierea" : "Apasă pentru a tăia"}
+              ${isStruck ? "Apasă pe produs pentru a scoate tăierea" : "Apasă pe produs pentru a-l tăia"}
             </span>
           </button>
         </div>
-        <div class="flex shrink-0 items-center gap-1.5 sm:gap-2">
-          <span class="rounded-xl border border-white/[.07] bg-slate-800/90 px-2.5 sm:px-3 py-1.5 text-xs font-semibold text-orange-200">
+        <div class="flex shrink-0 items-center gap-2">
+          <span class="rounded-xl border border-white/[.07] bg-slate-800/90 px-3 py-1.5 text-xs font-semibold text-orange-200">
             ${Number(item.cantitate)} ${escapeHtml(item.unitate)}
           </span>
-          <button type="button" onclick="deleteShopItem('${safeId}')" aria-label="Șterge" class="min-h-10 min-w-10 rounded-lg text-slate-400 hover:bg-red-500/10 hover:text-red-300">✕</button>
+          ${
+            isAdmin
+              ? `<button type="button" onclick="deleteShopItem('${safeId}')" aria-label="Șterge" class="rounded-lg px-2 py-1 text-slate-400 hover:bg-red-500/10 hover:text-red-300">✕</button>`
+              : ""
+          }
         </div>
       </div>
     `;
@@ -2026,24 +2060,25 @@ window.toggleStrikeItem = async (id, nextStruck) => {
 };
 
 window.deleteShopItem = async (id) => {
+  if (!isAdmin) return;
   try {
     await deleteDoc(doc(db, "lista_cumparaturi", id));
-    window.showNotice("Produsul a fost eliminat din listă.", "success");
   } catch (err) {
-    window.showNotice(getFriendlyFirebaseError(err, "Nu s-a putut elimina produsul."), "error");
+    window.showNotice(getFriendlyFirebaseError(err), "error");
   }
 };
 
 window.clearBoughtItems = async () => {
+  if (!isAdmin) return;
   const bought = shoppingItems.filter((s) => Boolean(s.cumparat || s.taiat));
   if (!bought.length) return;
   try {
     const batch = writeBatch(db);
     bought.forEach((item) => batch.delete(doc(db, "lista_cumparaturi", item.id)));
     await batch.commit();
-    window.showNotice(`Au fost eliminate ${bought.length} produse.`, "success");
+    window.showNotice(`Au fost eliminate ${bought.length} produse bifate / tăiate.`, "success");
   } catch (err) {
-    window.showNotice(getFriendlyFirebaseError(err, "Nu s-au putut elimina produsele."), "error");
+    window.showNotice(getFriendlyFirebaseError(err), "error");
   }
 };
 
@@ -2126,25 +2161,27 @@ window.exportShoppingListAsImage = () => {
   window.showNotice("Lista de cumpărături a fost exportată ca imagine PNG!", "success");
 };
 
-// --- CITITOR EXCEL PENTRU TELEFON (.xlsx / .xls / .csv) ---
 window.handleMenuExcelUpload = async (inputEl) => {
   const file = inputEl?.files?.[0];
   if (!file) return;
-
+  if (!isAdmin) {
+    inputEl.value = "";
+    return window.showNotice("Doar Adminul poate importa meniul.", "error");
+  }
   if (!window.XLSX) {
     inputEl.value = "";
-    return window.showNotice("Biblioteca Excel nu s-a încărcat încă. Reîncarcă pagina.", "error");
+    return window.showNotice("Biblioteca Excel nu s-a încărcat încă.", "error");
   }
 
   try {
     const buffer = await file.arrayBuffer();
-    const workbook = window.XLSX.read(buffer, { type: "array", cellDates: true });
+    const workbook = window.XLSX.read(buffer, { type: "array" });
     const firstSheetName = workbook.SheetNames[0];
     const sheet = workbook.Sheets[firstSheetName];
     const rows = window.XLSX.utils.sheet_to_json(sheet, { defval: "" });
 
     if (!Array.isArray(rows) || !rows.length) {
-      throw new Error("Fișierul Excel este gol sau nu are rânduri.");
+      throw new Error("Fișierul Excel este gol sau nu are rânduri valide.");
     }
 
     const updatedDays = DEFAULT_MENU_10_DAYS.map((d) => ({
@@ -2159,48 +2196,39 @@ window.handleMenuExcelUpload = async (inputEl) => {
       const entries = Object.entries(row);
       const getVal = (...keys) => {
         for (const k of keys) {
-          const kNorm = normalizeFoodKey(k);
-          const found = entries.find(([col]) => normalizeFoodKey(col) === kNorm);
-          if (found && found[1] !== null && found[1] !== undefined && String(found[1]).trim() !== "") {
-            return String(found[1]).trim();
-          }
+          const found = entries.find(([col]) => col.trim().toLowerCase() === k.toLowerCase());
+          if (found && String(found[1]).trim() !== "") return String(found[1]).trim();
         }
         return "";
       };
 
-      const rawDay = getVal("ziua", "zi", "day", "daynum", "ziua din meniu", "nr zi");
+      const rawDay = getVal("ziua", "zi", "day", "daynum", "ziua din meniu");
       const dayMatch = rawDay.match(/(\d{1,2})/);
-      const dayNum = dayMatch ? Math.min(10, Math.max(1, parseInt(dayMatch[1], 10))) : 1;
-      const idx = dayNum - 1;
+      const dayNum = dayMatch ? Math.min(10, Math.max(1, parseInt(dayMatch[1], 10))) : null;
+      if (!dayNum) continue;
 
-      const mealName = getVal("preparat", "masa", "meniu", "meal", "felul", "felul principal");
+      const idx = dayNum - 1;
+      const mealName = getVal("preparat", "masa", "meniu", "meal", "felul");
       if (mealName) {
         updatedDays[idx].meal = mealName;
       }
 
-      const ingName = getVal("ingredient", "produs", "aliment", "item", "name", "denumire");
-      const rawQty = getVal("cantitate", "qty", "cant", "gramaj", "cantitate 40", "portii 40");
-      const rawUnit = getVal("unitate", "unit", "um", "u.m.").toLowerCase();
+      const ingName = getVal("ingredient", "produs", "aliment", "item", "name");
+      const rawQty = getVal("cantitate", "qty", "cant", "gramaj");
+      const rawUnit = getVal("unitate", "unit", "um").toLowerCase();
 
       if (ingName) {
         const qtyNum = parseQuantity(rawQty);
         const unitNorm =
-          ["l", "litru", "litri", "ml"].includes(rawUnit)
+          rawUnit === "l" || rawUnit === "litru" || rawUnit === "litri"
             ? "L"
-            : ["buc", "bucati", "bucăți", "bucat", "pcs"].includes(rawUnit)
+            : rawUnit === "buc" || rawUnit === "bucati" || rawUnit === "bucăți"
             ? "buc"
             : "kg";
 
-        const finalQty =
-          rawUnit === "ml" && Number.isFinite(qtyNum) && qtyNum > 0
-            ? Number((qtyNum / 1000).toFixed(3))
-            : Number.isFinite(qtyNum) && qtyNum > 0
-            ? Number(qtyNum.toFixed(3))
-            : 1;
-
         updatedDays[idx].items.push({
           name: ingName,
-          qty40: finalQty,
+          qty40: Number.isFinite(qtyNum) && qtyNum > 0 ? Number(qtyNum.toFixed(3)) : 1,
           unit: unitNorm
         });
         importedRowsCount++;
@@ -2208,7 +2236,7 @@ window.handleMenuExcelUpload = async (inputEl) => {
     }
 
     if (importedRowsCount === 0) {
-      throw new Error("Nu am găsit ingrediente în fișier. Verifică coloanele Ingredient și Cantitate.");
+      throw new Error("Nu am găsit coloanele Ziua / Ingredient / Cantitate. Verifică antetul din Excel.");
     }
 
     updatedDays.forEach((d, i) => {
@@ -2230,16 +2258,13 @@ window.handleMenuExcelUpload = async (inputEl) => {
       days: nextConfig.days
     };
 
-    try {
-      await setDoc(doc(db, "setari_aplicatie", "meniu_10_zile"), nextConfig, { merge: true });
-    } catch {}
-
+    await setDoc(doc(db, "setari_aplicatie", "meniu_10_zile"), nextConfig, { merge: true });
     updateKnownProductsDatalist();
     window.renderMenu10Days();
     renderDashboardMenu();
-    window.showNotice(`Excel încărcat (${importedRowsCount} ingrediente)!`, "success");
+    window.showNotice(`Meniul din Excel (${importedRowsCount} ingrediente) a fost sincronizat în timp real!`, "success");
   } catch (err) {
-    window.showNotice(getFriendlyFirebaseError(err, "Eroare la citirea fișierului Excel."), "error");
+    window.showNotice(getFriendlyFirebaseError(err, "Eroare la importul meniului din Excel."), "error");
   } finally {
     inputEl.value = "";
   }
@@ -2326,6 +2351,7 @@ async function loadSavedMenu10Days() {
 
 window.saveMenuReferenceSettings = async () => {
   window.renderMenu10Days();
+  if (!isAdmin) return;
   try {
     await setDoc(
       doc(db, "setari_aplicatie", "meniu_10_zile"),
@@ -2393,11 +2419,11 @@ window.renderMenu10Days = () => {
       .map(
         (d, idx) => `
         <button type="button" onclick="selectMenuDayOffset(${idx})"
-          class="flex min-h-[64px] flex-col items-center justify-center gap-0.5 rounded-xl px-1 ${
+          class="flex min-h-[68px] flex-col items-center justify-center gap-1 rounded-xl ${
             selectedMenuDayOffset === idx ? "bg-orange-500 text-[#190e06]" : "text-slate-300 hover:bg-slate-800"
           }">
-          <span class="text-xs sm:text-sm font-medium">${escapeHtml(d.dayShort)}</span>
-          <span class="text-[11px] sm:text-xs">${escapeHtml(d.shortDate)}</span>
+          <span class="text-sm font-medium">${escapeHtml(d.dayShort)}</span>
+          <span class="text-xs">${escapeHtml(d.shortDate)}</span>
         </button>
       `
       )
@@ -2422,7 +2448,7 @@ window.renderMenu10Days = () => {
     ingListEl.innerHTML = activeDay.plan.items
       .map(
         (it) => `
-        <li class="flex min-h-13 items-center gap-3 border-b border-slate-700/70 py-3 text-sm last:border-0">
+        <li class="flex min-h-14 items-center gap-3 border-b border-slate-700/70 py-3 text-sm last:border-0">
           <span class="h-1.5 w-1.5 shrink-0 rounded-full bg-orange-400"></span>
           <span>${escapeHtml(it.name)} — ${escapeHtml(it.qty40)} ${escapeHtml(it.unit)}</span>
         </li>
@@ -2500,6 +2526,7 @@ document.getElementById("day-edit-form")?.addEventListener("submit", async (e) =
 });
 
 window.genereazaNextWeekDinMeniu10Zile = async () => {
+  if (!isAdmin) return;
   const nextWeekDays = getWeekDates(1);
 
   const totalsMap = new Map();
@@ -2565,10 +2592,10 @@ window.genereazaNextWeekDinMeniu10Zile = async () => {
 
 window.renderMenu10Days();
 
-// --- RAPORT ANSA ---
 let currentReportRows = [];
 
 window.exportPantryExcel = () => {
+  if (!isAdmin) return;
   if (!window.XLSX) return window.showNotice("Biblioteca de export Excel nu este disponibilă.", "error");
   const rows = Array.from(getGroupedPantryProducts(allProvizii).values()).map((product) => ({
     Produs: product.name,
@@ -2592,6 +2619,7 @@ window.exportPantryExcel = () => {
 };
 
 window.loadAnseReport = async () => {
+  if (!isAdmin) return;
   const startStr = document.getElementById("ansa-start-date")?.value || "";
   const endStr = document.getElementById("ansa-end-date")?.value || "";
   const tbody = document.getElementById("ansa-table-body");

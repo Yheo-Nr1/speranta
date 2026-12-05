@@ -1,226 +1,208 @@
-const PRODUCT_CATALOG = [
-  { key: "malai", canonical: "Mălai / crupe porumb", unit: "kg", patterns: ["crupe de porumb", "malai", "mălai"] },
-  { key: "bulgur", canonical: "Bulgur / crupe grâu", unit: "kg", patterns: ["bulgur", "crupe de grau", "crupe de grâu"] },
-  { key: "orez", canonical: "Orez", unit: "kg", patterns: ["orez"] },
-  { key: "hrisca", canonical: "Hrișcă", unit: "kg", patterns: ["hrisca", "hrișcă"] },
-  { key: "paste", canonical: "Paste făinoase / fidea", unit: "kg", patterns: ["paste fainoase", "paste făinoase", "fidea", "macaroane"] },
-  { key: "faina", canonical: "Făină de grâu", unit: "kg", patterns: ["faina de grau", "făină de grâu", "faina", "făină"] },
-  { key: "pesmeti", canonical: "Pesmeți măcinați", unit: "kg", patterns: ["pesmeti", "pesmeți"] },
-  { key: "fasole", canonical: "Fasole / năut / mazăre uscată", unit: "kg", patterns: ["fasole", "naut", "năut", "mazare uscata", "mazăre uscată"] },
-  { key: "pui", canonical: "Carne de pui (fileu / pulpă)", unit: "kg", patterns: ["fileu de pui", "piept de pui", "gamba sold de pui", "pulpe", "pui"] },
-  { key: "porc", canonical: "Carne de porc", unit: "kg", patterns: ["carne de porcina", "carne de porcină", "carne de porc", "porc"] },
-  { key: "oua", canonical: "Ouă de găină", unit: "buc", patterns: ["oua de gaina", "ouă de găină", "oua", "ouă", "ou"] },
-  { key: "unt", canonical: "Unt", unit: "kg", patterns: ["unt fara grasimi vegetale", "unt fără grăsimi vegetale", "unt"] },
-  { key: "lapte", canonical: "Lapte pasteurizat", unit: "L", patterns: ["lapte pasteurizat", "lapte"] },
-  { key: "smantana", canonical: "Smântână", unit: "L", patterns: ["smantana", "smântână"] },
-  { key: "branza", canonical: "Brânză / cașcaval", unit: "kg", patterns: ["branza de vaci", "brânză de vaci", "branza", "brânză", "cascaval", "cașcaval"] },
-  { key: "ulei", canonical: "Ulei de floarea-soarelui", unit: "L", patterns: ["ulei de floarea soarelui", "ulei floarea soarelui", "ulei"] },
-  { key: "cartofi", canonical: "Cartofi", unit: "kg", patterns: ["cartofi", "cartof"] },
-  { key: "ceapa", canonical: "Ceapă", unit: "kg", patterns: ["ceapa", "ceapă"] },
-  { key: "morcov", canonical: "Morcov", unit: "kg", patterns: ["morcov", "morcovi"] },
-  { key: "varza", canonical: "Varză", unit: "kg", patterns: ["varza", "varză"] },
-  { key: "ardei", canonical: "Ardei dulci", unit: "kg", patterns: ["ardei dulci", "ardei"] },
-  { key: "rosii_pasta", canonical: "Roșii / pastă tomate", unit: "kg", patterns: ["tomate in suc propriu", "tomate în suc propriu", "pasta de tomate", "pastă de tomate", "rosii", "roșii"] },
-  { key: "castraveti", canonical: "Castraveți (proaspeți / murați)", unit: "kg", patterns: ["castraveti murati", "castraveţi muraţi", "castraveti", "castraveți"] },
-  { key: "sfecla", canonical: "Sfeclă roșie", unit: "kg", patterns: ["sfecla rosie", "sfeclă roșie", "sfecla", "sfeclă"] },
-  { key: "conopida_dovlecei", canonical: "Conopidă / dovlecei / fasole verde", unit: "kg", patterns: ["conopida", "conopidă", "dovlecei", "fasole verde"] },
-  { key: "mazare_porumb", canonical: "Mazăre / porumb conservat", unit: "kg", patterns: ["mazare verde conservata", "mazăre verde conservată", "porumb conservat", "mazare", "mazăre", "porumb"] },
-  { key: "lamaie", canonical: "Lămâie", unit: "kg", patterns: ["lamaie", "lămâie"] },
-  { key: "fructe", canonical: "Fructe / fructe uscate", unit: "kg", patterns: ["mix de fructe uscate", "fructe uscate", "fructe proaspete", "mere", "banane", "portocale", "mandarine", "stafide"] },
-  { key: "zahar", canonical: "Zahăr", unit: "kg", patterns: ["zahar", "zahăr"] },
-  { key: "ceai_cacao", canonical: "Ceai / cacao / praf de copt", unit: "buc", patterns: ["ceai plicuri", "ceai negru", "cacao", "praf de copt", "zahar vanilat", "zahăr vanilat"] },
-  { key: "sare", canonical: "Sare", unit: "kg", patterns: ["sare"] }
+const METRO_HEADER_OR_NOISE_PATTERNS = [
+  /^metro\b/i,
+  /^cash\s*&\s*carry/i,
+  /^factura\b/i,
+  /^factură\b/i,
+  /^seria\b/i,
+  /^nr\.?\s*(intern|factura|factură)?\b/i,
+  /^data\b/i,
+  /^cod\s*(fiscal|client|produs|art|ean|bara|bare)?\b/i,
+  /^cui\b/i,
+  /^cif\b/i,
+  /^iban\b/i,
+  /^banca\b/i,
+  /^cont\b/i,
+  /^adresa\b/i,
+  /^adresă\b/i,
+  /^telefon\b/i,
+  /^tel\.?\b/i,
+  /^str\.?\b/i,
+  /^bd\.?\b/i,
+  /^mun\.?\b/i,
+  /^or\.?\b/i,
+  /^jud\.?\b/i,
+  /^sat\.?\b/i,
+  /^com\.?\b/i,
+  /^raion\b/i,
+  /^moldova\b/i,
+  /^romania\b/i,
+  /^chisinau\b/i,
+  /^chișinău\b/i,
+  /^bulboaca\b/i,
+  /^total\b/i,
+  /^subtotal\b/i,
+  /^TVA\b/i,
+  /^tva\b/i,
+  /^plata\b/i,
+  /^plată\b/i,
+  /^rest\b/i,
+  /^numerar\b/i,
+  /^card\b/i,
+  /^bon\b/i,
+  /^casa\b/i,
+  /^operator\b/i,
+  /^semnatura\b/i,
+  /^semnătura\b/i,
+  /^stampila\b/i,
+  /^ștampila\b/i,
+  /^delegat\b/i,
+  /^auto\b/i,
+  /^pagina\b/i,
+  /^pag\.?\b/i,
+  /^denumire\b/i,
+  /^produs\b/i,
+  /^cantitate\b/i,
+  /^cant\.?\b/i,
+  /^pret\b/i,
+  /^preț\b/i,
+  /^valoare\b/i,
+  /^um\b/i,
+  /^u\.m\.?\b/i,
+  /^unitate\b/i
 ];
 
-function stripDiacriticsLower(str) {
+function stripDiacriticsLocal(str) {
   return String(str || "")
-    .toLowerCase()
     .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .replace(/[^\p{L}\p{N}]+/gu, " ")
-    .replace(/\s+/g, " ")
-    .trim();
+    .replace(/[\u0300-\u036f]/g, "");
 }
 
-export function matchCatalogProduct(rawName) {
-  const clean = stripDiacriticsLower(rawName);
-  if (!clean) return null;
-  for (const entry of PRODUCT_CATALOG) {
-    for (const pat of entry.patterns) {
-      const pClean = stripDiacriticsLower(pat);
-      if (clean === pClean || clean.includes(pClean) || pClean.includes(clean)) {
-        return entry;
+function cleanInvoiceItemName(rawName) {
+  let s = String(rawName || "")
+    .replace(/[\r\n]+/g, " ")
+    .replace(/^[\s•·*\-–—_=+|/\\:;,.#0-9]+/, "")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  s = s.replace(/\b(kg|kgs|kilo|kilograme|gr|g|gram|grame|ml|cl|dl|l|lt|litri|litru|buc|bucati|bucăți|pcs|pc|cutie|cutii|punga|pungă|pungi|set|bax|flacon|borcan)\b.*$/i, "").trim();
+  s = s.replace(/\s+\d+(?:[.,]\d+)?\s*$/, "").trim();
+  s = s.replace(/[,;:/\-–—]+$/, "").trim();
+
+  if (s.length < 2) return "";
+  return s.charAt(0).toUpperCase() + s.slice(1);
+}
+
+function isNoiseInvoiceLine(line) {
+  const clean = String(line || "").trim();
+  if (!clean || clean.length < 3) return true;
+  const noDiacritics = stripDiacriticsLocal(clean).toLowerCase();
+  return METRO_HEADER_OR_NOISE_PATTERNS.some((rx) => rx.test(clean) || rx.test(noDiacritics));
+}
+
+function normalizeUnitFromText(rawUnit) {
+  const u = stripDiacriticsLocal(String(rawUnit || "")).toLowerCase().trim();
+  if (!u) return null;
+  if (["kg", "kgs", "kilo", "kilogram", "kilograme"].includes(u)) return "kg";
+  if (["g", "gr", "gram", "grame"].includes(u)) return "g";
+  if (["l", "lt", "litru", "litri"].includes(u)) return "L";
+  if (["ml"].includes(u)) return "ml";
+  if (["buc", "bucati", "bucata", "pcs", "pc", "cutie", "cutii", "punga", "pungi", "bax", "set"].includes(u)) {
+    return "buc";
+  }
+  return null;
+}
+
+function convertUnitToStandard(qty, unit) {
+  let q = Number(qty);
+  if (!Number.isFinite(q) || q <= 0) return null;
+  if (unit === "g") {
+    q = Number((q / 1000).toFixed(3));
+    return { cantitate: q > 0 ? q : 0.001, unitate: "kg" };
+  }
+  if (unit === "ml") {
+    q = Number((q / 1000).toFixed(3));
+    return { cantitate: q > 0 ? q : 0.001, unitate: "L" };
+  }
+  return {
+    cantitate: Number(q.toFixed(3)),
+    unitate: unit || "kg"
+  };
+}
+
+export function mergeDuplicateInvoiceItems(items) {
+  const map = new Map();
+  for (const raw of items || []) {
+    const cleanName = cleanInvoiceItemName(raw?.nume || raw?.name || "");
+    if (!cleanName || isNoiseInvoiceLine(cleanName)) continue;
+
+    const rawQty = Number(String(raw?.cantitate ?? raw?.qty ?? 1).replace(",", "."));
+    if (!Number.isFinite(rawQty) || rawQty <= 0) continue;
+
+    const unitDetected = normalizeUnitFromText(raw?.unitate || raw?.unit) || "kg";
+    const converted = convertUnitToStandard(rawQty, unitDetected);
+    if (!converted || converted.cantitate <= 0) continue;
+
+    const key = `${stripDiacriticsLocal(cleanName).toLowerCase().replace(/\s+/g, " ")}|${converted.unitate}`;
+    if (!map.has(key)) {
+      map.set(key, {
+        nume: cleanName,
+        cantitate: converted.cantitate,
+        unitate: converted.unitate
+      });
+    } else {
+      const existing = map.get(key);
+      existing.cantitate = Number((existing.cantitate + converted.cantitate).toFixed(3));
+    }
+  }
+  return Array.from(map.values());
+}
+
+export function mergeOcrPasses(primaryItems, secondaryItems) {
+  const combined = [...(primaryItems || [])];
+  const existingKeys = new Set(
+    combined.map((it) => `${stripDiacriticsLocal(it.nume).toLowerCase()}|${it.unitate}`)
+  );
+
+  for (const item of secondaryItems || []) {
+    const key = `${stripDiacriticsLocal(item.nume).toLowerCase()}|${item.unitate}`;
+    if (!existingKeys.has(key)) {
+      combined.push(item);
+      existingKeys.add(key);
+    }
+  }
+  return combined;
+}
+
+export function parseMetroInvoiceText(fullText) {
+  const lines = String(fullText || "")
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+
+  const candidates = [];
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (isNoiseInvoiceLine(line)) continue;
+
+    const inlineMatch = line.match(
+      /^(.{2,70}?)\s+(\d+(?:[.,]\d{1,3})?)\s*(kg|kgs|g|gr|grame|l|lt|litri|litru|ml|buc|bucati|bucăți|pcs|pc|cutie|cutii|punga|pungi)?(?:\s|$)/i
+    );
+
+    if (inlineMatch) {
+      const namePart = cleanInvoiceItemName(inlineMatch[1]);
+      const qtyVal = Number(String(inlineMatch[2]).replace(",", "."));
+      const unitVal = normalizeUnitFromText(inlineMatch[3]) || "kg";
+      if (namePart && !isNoiseInvoiceLine(namePart) && Number.isFinite(qtyVal) && qtyVal > 0 && qtyVal < 10000) {
+        candidates.push({ nume: namePart, cantitate: qtyVal, unitate: unitVal });
+        continue;
+      }
+    }
+
+    const nextLine = lines[i + 1] || "";
+    const nextMatch = nextLine.match(
+      /^(\d+(?:[.,]\d{1,3})?)\s*(kg|kgs|g|gr|grame|l|lt|litri|litru|ml|buc|bucati|bucăți|pcs|pc|cutie|cutii|punga|pungi)?$/i
+    );
+    if (nextMatch) {
+      const namePart = cleanInvoiceItemName(line);
+      const qtyVal = Number(String(nextMatch[1]).replace(",", "."));
+      const unitVal = normalizeUnitFromText(nextMatch[2]) || "kg";
+      if (namePart && !isNoiseInvoiceLine(namePart) && Number.isFinite(qtyVal) && qtyVal > 0 && qtyVal < 10000) {
+        candidates.push({ nume: namePart, cantitate: qtyVal, unitate: unitVal });
+        i++;
       }
     }
   }
-  return null;
-}
 
-function normalizeKey(name) {
-  const catalogMatch = matchCatalogProduct(name);
-  if (catalogMatch) return catalogMatch.key;
-
-  let n = stripDiacriticsLower(name)
-    .replace(/\b\d+(?:[.,]\d+)?\s*(?:kg|g|gr|ml|l|buc|pcs|pack|set)\b/gi, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-
-  n = n
-    .split(" ")
-    .map((word) => {
-      if (word.length > 4 && word.endsWith("i")) return word.slice(0, -1);
-      if (word.length > 3 && word.endsWith("e")) return word.slice(0, -1);
-      if (word.endsWith("a") && word.length > 2) return word.slice(0, -1);
-      return word;
-    })
-    .join(" ");
-
-  return n.trim();
-}
-
-function guessUnit(name) {
-  const catalogMatch = matchCatalogProduct(name);
-  if (catalogMatch) return catalogMatch.unit;
-  const n = normalizeKey(name);
-  if (/\b(?:lapt|ule|ap|smantan|smant|suc|otet|chefir|iaurt)\b/.test(n)) return "L";
-  if (/\b(?:ou|pain|chifl|conserv|borcan|ceai|cacao)\b/.test(n)) return "buc";
-  return "kg";
-}
-
-export function cleanMetroProductName(raw) {
-  const catalogMatch = matchCatalogProduct(raw);
-  if (catalogMatch) return catalogMatch.canonical;
-
-  let name = String(raw || "")
-    .replace(/^[\s✓✔√|•·*-]+/u, "")
-    .replace(/^(?:VO?\s+|[vVyY](?=\s|\d|VARZA\b|ARDEI\b|PULPA\b|OUA\b|BRANZA\b|CASTRAVETI\b|LAMAIE\b))/iu, "")
-    .replace(/^(?:RJ\s*\d{3,}|V5\s*0?G|5\s+0G)\s*/iu, "")
-    .replace(/^(?:M\s*\d{1,2}|\d{1,4}(?:[.,]\d+)?\s*(?:G|GR|KG|ML|L))\s+/iu, "")
-    .replace(/^10\s+(?=OUA\b|OUĂ\b)/iu, "")
-    .replace(/\s+(?:kg|g|gr|ml|l|buc)\s*$/i, "")
-    .replace(/[~|•·_=]+/g, " ")
-    .replace(/[.,;:\s]+$/g, "")
-    .replace(/\s{2,}/g, " ")
-    .trim();
-
-  if (!name) return "";
-  return name.replace(/^./u, (first) => first.toLocaleUpperCase("ro-RO"));
-}
-
-export function mergeDuplicateInvoiceItems(itemsList) {
-  const merged = new Map();
-  for (const rawItem of itemsList || []) {
-    if (!rawItem || typeof rawItem !== "object") continue;
-    const sourceName = rawItem.nume || rawItem.name || rawItem.productName || "";
-    const cleanedName = cleanMetroProductName(sourceName) || String(sourceName).trim();
-    let qty = parseFloat(String(rawItem.cantitate ?? rawItem.qty ?? rawItem.quantity ?? "").replace(",", "."));
-    let rawUnit = String(rawItem.unitate ?? rawItem.unit ?? "").trim().toLowerCase();
-
-    if (["g", "gr", "gram", "grams"].includes(rawUnit)) {
-      qty = qty / 1000;
-      rawUnit = "kg";
-    } else if (["ml", "milliliter", "milliliters"].includes(rawUnit)) {
-      qty = qty / 1000;
-      rawUnit = "l";
-    }
-
-    const catalogMatch = matchCatalogProduct(cleanedName);
-    const unit = catalogMatch
-      ? catalogMatch.unit
-      : ["kg", "kilogram", "kilograms"].includes(rawUnit)
-      ? "kg"
-      : ["l", "liter", "litre", "liters", "litres"].includes(rawUnit)
-      ? "L"
-      : ["buc", "pc", "pcs", "piece", "pieces", "unit"].includes(rawUnit)
-      ? "buc"
-      : guessUnit(cleanedName);
-
-    if (!cleanedName || !Number.isFinite(qty) || qty <= 0) continue;
-
-    const baseKey = normalizeKey(cleanedName);
-    const mapKey = `${baseKey}|${unit}`;
-
-    if (merged.has(mapKey)) {
-      const existing = merged.get(mapKey);
-      existing.cantitate = Number((existing.cantitate + qty).toFixed(3));
-    } else {
-      merged.set(mapKey, {
-        nume: cleanedName,
-        cantitate: Number(qty.toFixed(3)),
-        unitate: unit
-      });
-    }
-  }
-  return Array.from(merged.values());
-}
-
-function extractPackSizeFromRawName(rawName, productName = "") {
-  let s = String(rawName || "").replace(/^[\s✓✔√|]+/u, "").replace(/^[vVyY]\s*/u, "");
-  s = s.replace(/^RJ\s*\d{3,}\s*/iu, "");
-  const isEggProduct = /\b(?:oua|ouă|ou)\b/i.test(productName || s);
-  const mEggs = s.match(/^\s*(?:M\s*)?(\d{1,2})\b/i);
-  if (mEggs && (s.match(/^\s*M/i) || (isEggProduct && Number(mEggs[1]) >= 6))) {
-    return { type: "eggs", packMultiplier: parseInt(mEggs[1], 10) };
-  }
-  if (/^\s*5\s+0\s*G\b/i.test(s)) return { type: "grams", grams: 500 };
-
-  const mWeight = s.match(/^\s*(\d+(?:[.,]\d+)?)\s*(G|GR|KG|ML|L)\b/i);
-  if (!mWeight) return null;
-  let val = parseFloat(mWeight[1].replace(",", "."));
-  const unit = mWeight[2].toUpperCase();
-  if ((unit === "G" || unit === "GR") && val === 0 && mWeight[1].replace(/\D/g, "").length === 3) val = 1000;
-  if (unit === "G" || unit === "GR") return { type: "grams", grams: val };
-  if (unit === "KG") return { type: "grams", grams: val * 1000 };
-  if (unit === "ML") return { type: "ml", ml: val };
-  if (unit === "L") return { type: "ml", ml: val * 1000 };
-  return null;
-}
-
-export function parseMetroInvoiceText(rawText) {
-  const lines = String(rawText || "")
-    .split(/\r?\n/)
-    .map((line) => line.replace(/\s+/g, " ").trim())
-    .filter((line) => line.length >= 4);
-
-  const rawExtracted = [];
-  for (const line of lines) {
-    if (/^(total\s+cantitate|total\s+greutate|val\.\s*tot|total\s+fara\s+tva|total\s+de\s+plata)/i.test(line)) break;
-    const unitMatch = line.match(/\s(\d{1,3})\s+(KG|PA|BU|IM|CT|BX|8U|80)\s+(\d+(?:[.,]\d{1,3})?)(?:\s|$)/i);
-    if (!unitMatch) continue;
-    const unitIndex = line.indexOf(unitMatch[0]);
-    let rawName = line.slice(0, unitIndex).trim().replace(/^\d{8,14}\s+/, "");
-    if (!rawName || rawName.length < 2) continue;
-
-    const unitVanz = parseInt(unitMatch[1], 10) || 1;
-    const rawUnit = unitMatch[2].toUpperCase();
-    const unit = rawUnit === "8U" || rawUnit === "80" ? "BU" : rawUnit;
-    const quantity = parseFloat(unitMatch[3].replace(",", "."));
-    if (!Number.isFinite(quantity) || quantity <= 0) continue;
-    const name = cleanMetroProductName(rawName);
-    const pack = extractPackSizeFromRawName(rawName, name);
-
-    if (unit === "KG") {
-      rawExtracted.push({ nume: name, cantitate: quantity, unitate: "kg" });
-      continue;
-    }
-    const promotion = rawName.match(/(\d{1,2})\s*\+\s*(\d{1,2})/);
-    const countPerSale = promotion && Number(promotion[1]) === unitVanz
-      ? Number(promotion[1]) + Number(promotion[2])
-      : (unitVanz > 1 ? unitVanz : 1);
-    const packCount = quantity * countPerSale;
-    if (pack?.type === "eggs") {
-      rawExtracted.push({ nume: name, cantitate: quantity * pack.packMultiplier, unitate: "buc" });
-    } else if (pack?.type === "grams") {
-      rawExtracted.push({ nume: name, cantitate: Number((packCount * pack.grams / 1000).toFixed(3)), unitate: "kg" });
-    } else if (pack?.type === "ml") {
-      rawExtracted.push({ nume: name, cantitate: Number((packCount * pack.ml / 1000).toFixed(3)), unitate: "L" });
-    } else {
-      rawExtracted.push({ nume: name, cantitate: packCount, unitate: "buc" });
-    }
-  }
-  return mergeDuplicateInvoiceItems(rawExtracted);
-}
-
-export function mergeOcrPasses(fullPageItems, tableCropItems) {
-  return mergeDuplicateInvoiceItems([...(fullPageItems || []), ...(tableCropItems || [])]);
+  return mergeDuplicateInvoiceItems(candidates);
 }
