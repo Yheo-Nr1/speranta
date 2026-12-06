@@ -41,6 +41,22 @@ const FCM_VAPID_KEY = "BP2Sb7O6rUsfaH70q7bgcNy5xhvZfW4wKFCKoDvbEAYdeAu7cW-HclobZ
 const NATIVE_PUSH = window.capacitorPushNotifications?.PushNotifications;
 
 // --- STARE GLOBALĂ ---
+const FIXED_ACCOUNT_ROLES = Object.freeze({
+  manager: Object.freeze({ uid: "utcmfzN2aWhshffi3J6rBAWc33s1", email: "vero@speranta", profileId: "vero_speranta" }),
+  buyer: Object.freeze({ uid: "mkY9lWb4iXThE0IVkU1V9JfxU3Z2", email: "vlad@speranta", profileId: "vlad_speranta" })
+});
+
+function fixedRoleForProfile(profile = {}) {
+  const id = String(profile.id || "");
+  const uid = String(profile.uid || "");
+  const email = String(profile.email || "").trim().toLowerCase();
+  if (id === FIXED_ACCOUNT_ROLES.manager.uid || uid === FIXED_ACCOUNT_ROLES.manager.uid ||
+      id === FIXED_ACCOUNT_ROLES.manager.profileId || email === FIXED_ACCOUNT_ROLES.manager.email) return "manager";
+  if (id === FIXED_ACCOUNT_ROLES.buyer.uid || uid === FIXED_ACCOUNT_ROLES.buyer.uid ||
+      id === FIXED_ACCOUNT_ROLES.buyer.profileId || email === FIXED_ACCOUNT_ROLES.buyer.email) return "cumparaturi";
+  return null;
+}
+
 let isAdmin = false;
 let currentUserName = "Utilizator";
 let allProvizii = [];
@@ -812,6 +828,11 @@ document.getElementById("logout-btn")?.addEventListener("click", async () => {
 async function resolveUserRole(user) {
   const userEmail = String(user.email || "").trim().toLowerCase();
   const emailDocId = userEmail.replace(/[^a-z0-9]/g, "_");
+  const fixedAccountRole = user.uid === FIXED_ACCOUNT_ROLES.manager.uid
+    ? "manager"
+    : user.uid === FIXED_ACCOUNT_ROLES.buyer.uid
+      ? "cumparaturi"
+      : null;
   let uidProfileData = null;
   let emailProfileData = null;
   let hasAdminClaim = false;
@@ -839,10 +860,12 @@ async function resolveUserRole(user) {
   const emailRole = String(emailProfileData?.rol || emailProfileData?.role || "").trim().toLowerCase();
   const uidIsManager = ["admin", "manager"].includes(uidRole);
   const emailIsManager = ["admin", "manager"].includes(emailRole);
-  const profileData = emailProfileData || uidProfileData;
+  const profileData = fixedAccountRole
+    ? uidProfileData || emailProfileData
+    : emailProfileData || uidProfileData;
 
   // A temporary rules or network error must never create a buyer profile over an existing manager profile.
-  if (!uidProfileData && !emailProfileData && !hasAdminClaim && !profileReadFailed) {
+  if (!uidProfileData && !emailProfileData && !hasAdminClaim && !profileReadFailed && !fixedAccountRole) {
     try {
       await setDoc(doc(db, "utilizatori", user.uid), {
         email: user.email || "",
@@ -857,14 +880,16 @@ async function resolveUserRole(user) {
 
   // The exact email profile is authoritative: an old UID role or token claim must not
   // keep a buyer elevated or demote an account with an explicit manager profile.
-  const isManager = profileReadFailed
-    ? false
-    : emailProfileData
-      ? emailIsManager
-      : hasAdminClaim || uidIsManager;
+  const isManager = fixedAccountRole
+    ? fixedAccountRole === "manager"
+    : profileReadFailed
+      ? false
+      : emailProfileData
+        ? emailIsManager
+        : hasAdminClaim || uidIsManager;
   return {
     isAdmin: isManager,
-    roleReadFailed: profileReadFailed,
+    roleReadFailed: profileReadFailed && !fixedAccountRole,
     displayName: profileData?.nume || user.displayName || (isManager ? "Manager Speranța" : user.email || "Utilizator")
   };
 }
@@ -927,7 +952,8 @@ function renderUsersRoleTable(users) {
 
   tbody.innerHTML = users
     .map((u) => {
-      const roleVal = String(u.rol || "cumparaturi").toLowerCase();
+      const fixedRole = fixedRoleForProfile(u);
+      const roleVal = fixedRole || String(u.rol || "cumparaturi").toLowerCase();
       const isUserAdmin = roleVal === "admin" || roleVal === "manager";
       const safeId = escapeHtml(u.id);
       return `
@@ -942,14 +968,16 @@ function renderUsersRoleTable(users) {
             </span>
           </td>
           <td class="p-3.5 text-right">
-            <select
-              aria-label="Schimbă rolul pentru ${escapeHtml(u.email || u.nume || u.id)}"
-              onchange="changeUserRole('${safeId}', this.value)"
-              class="figma-input min-h-10 py-1.5 text-xs"
-            >
-              <option value="admin" ${isUserAdmin ? "selected" : ""}>Admin (Toate drepturile)</option>
-              <option value="cumparaturi" ${!isUserAdmin ? "selected" : ""}>Cumpărături (Doar listă)</option>
-            </select>
+            ${fixedRole
+              ? '<span class="text-xs font-semibold text-slate-400">Rol fixat</span>'
+              : `<select
+                  aria-label="Schimbă rolul pentru ${escapeHtml(u.email || u.nume || u.id)}"
+                  onchange="changeUserRole('${safeId}', this.value)"
+                  class="figma-input min-h-10 py-1.5 text-xs"
+                >
+                  <option value="admin" ${isUserAdmin ? "selected" : ""}>Admin (Toate drepturile)</option>
+                  <option value="cumparaturi" ${!isUserAdmin ? "selected" : ""}>Cumpărături (Doar listă)</option>
+                </select>`}
           </td>
         </tr>
       `;
@@ -959,6 +987,9 @@ function renderUsersRoleTable(users) {
 
 window.changeUserRole = async (userId, nextRole) => {
   if (!isAdmin) return window.showNotice("Doar Adminul poate schimba drepturile altor persoane.", "error");
+  if (fixedRoleForProfile({ id: userId })) {
+    return window.showNotice("Rolul contului Vero sau Vlad este fixat și nu poate fi schimbat aici.", "error");
+  }
   const ownEmailDocId = String(auth.currentUser?.email || "").trim().toLowerCase().replace(/[^a-z0-9]/g, "_");
   if (userId === auth.currentUser?.uid || userId === ownEmailDocId) {
     return window.showNotice("Nu poți schimba propriul rol de manager din această listă.", "error");
@@ -987,7 +1018,7 @@ window.addOrUpdateManagedUser = async (e) => {
   const roleEl = document.getElementById("new-managed-role");
   const emailVal = emailEl?.value.trim().toLowerCase() || "";
   const nameVal = nameEl?.value.trim() || "";
-  const roleVal = roleEl?.value === "admin" ? "admin" : "cumparaturi";
+  const roleVal = fixedRoleForProfile({ email: emailVal }) || (roleEl?.value === "admin" ? "admin" : "cumparaturi");
   if (!emailVal) return;
 
   try {

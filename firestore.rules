@@ -29,12 +29,15 @@ service cloud.firestore {
 
     function isManager() {
       return signedIn() && (
-        (hasMatchingEmailProfile() &&
-          hasManagerRole(get(/databases/$(database)/documents/utilizatori/$(emailProfileId())).data)) ||
-        (!hasMatchingEmailProfile() && (
-          request.auth.token.admin == true ||
-          (exists(/databases/$(database)/documents/utilizatori/$(request.auth.uid)) &&
-            hasManagerRole(get(/databases/$(database)/documents/utilizatori/$(request.auth.uid)).data))
+        request.auth.uid == 'utcmfzN2aWhshffi3J6rBAWc33s1' ||
+        (request.auth.uid != 'mkY9lWb4iXThE0IVkU1V9JfxU3Z2' && (
+          (hasMatchingEmailProfile() &&
+            hasManagerRole(get(/databases/$(database)/documents/utilizatori/$(emailProfileId())).data)) ||
+          (!hasMatchingEmailProfile() && (
+            request.auth.token.admin == true ||
+            (exists(/databases/$(database)/documents/utilizatori/$(request.auth.uid)) &&
+              hasManagerRole(get(/databases/$(database)/documents/utilizatori/$(request.auth.uid)).data))
+          ))
         ))
       );
     }
