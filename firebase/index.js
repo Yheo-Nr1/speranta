@@ -14,6 +14,8 @@ const ALLOWED_APP_ORIGINS = [
   "http://localhost",
   "capacitor://localhost"
 ];
+const MANAGER_ACCOUNT_UID = "utcmfzN2aWhshffi3J6rBAWc33s1";
+const BUYER_ACCOUNT_UID = "mkY9lWb4iXThE0IVkU1V9JfxU3Z2";
 
 const invoiceSchema = {
   type: Type.OBJECT,
@@ -214,8 +216,17 @@ export const sendPush = onRequest(
       const safeTitle = String(title).trim().slice(0, 80) || "Depozit Speranța";
       const safeBody = String(body).trim().slice(0, 240) || "Lista de cumpărături este gata.";
       const safeTab = tab === "cumparaturi" ? tab : "cumparaturi";
-      const deviceSnapshot = await admin.firestore().collection("dispozitive_push").where("role", "==", targetId).get();
-      const tokens = [...new Set(deviceSnapshot.docs.map((entry) => entry.data().fcmToken).filter((token) => typeof token === "string" && token.length > 0))];
+      const deviceCollection = admin.firestore().collection("dispozitive_push");
+      const [deviceSnapshot, managerDeviceSnapshot] = await Promise.all([
+        deviceCollection.where("role", "==", "cumparator").where("uid", "==", BUYER_ACCOUNT_UID).get(),
+        deviceCollection.where("role", "==", "manager").where("uid", "==", MANAGER_ACCOUNT_UID).get()
+      ]);
+      const managerTokens = new Set(managerDeviceSnapshot.docs
+        .map((entry) => entry.data().fcmToken)
+        .filter((token) => typeof token === "string" && token.length > 0));
+      const tokens = [...new Set(deviceSnapshot.docs
+        .map((entry) => entry.data().fcmToken)
+        .filter((token) => typeof token === "string" && token.length > 0 && !managerTokens.has(token)))];
 
       if (!tokens.length) {
         return res.status(404).json({ error: "Niciun dispozitiv nu are notificările activate. Deschide aplicația pe telefon și apasă «Activează notificările»." });

@@ -17,6 +17,7 @@
   "vars": {
     "FIREBASE_PROJECT_ID": "speranta-bulboaca",
     "FIREBASE_WEB_API_KEY": "AIzaSyA73dc8GmXaqCCNB80k0ZwBVsKcGOCU_Fg",
-    "MANAGER_UID": "utcmfzN2aWhshffi3J6rBAWc33s1"
+    "MANAGER_UID": "utcmfzN2aWhshffi3J6rBAWc33s1",
+    "BUYER_UID": "mkY9lWb4iXThE0IVkU1V9JfxU3Z2"
   }
 }

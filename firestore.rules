@@ -88,7 +88,12 @@ service cloud.firestore {
         request.resource.data.actualizat_la is timestamp &&
         ((request.resource.data.role == 'manager' && isManager()) ||
           (request.resource.data.role == 'cumparator' && !isManager()));
-      allow get, list: if isManager() && resource.data.role == 'cumparator';
+      allow get, list: if isManager() && (
+        (resource.data.role == 'cumparator' &&
+          resource.data.uid == 'mkY9lWb4iXThE0IVkU1V9JfxU3Z2') ||
+        (resource.data.role == 'manager' &&
+          resource.data.uid == 'utcmfzN2aWhshffi3J6rBAWc33s1')
+      );
       allow delete: if false;
     }
 

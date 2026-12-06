@@ -5,7 +5,7 @@ This Worker replaces Firebase Cloud Functions for sending notifications. Firebas
 ## Security
 
 - The Worker verifies the Firebase ID token and accepts sends only from manager UID `utcmfzN2aWhshffi3J6rBAWc33s1`.
-- It queries only `dispozitive_push` records with `role == "cumparator"` using the manager's Firebase ID token, so Firestore Security Rules still apply.
+- It queries buyer devices only when both `role == "cumparator"` and the UID is Vlad's (`mkY9lWb4iXThE0IVkU1V9JfxU3Z2`). It also reads the manager's own device tokens and excludes those exact tokens, so a stale duplicate on the manager's phone cannot receive the message.
 - The Google service-account JSON is a Cloudflare secret, not a source file. Never paste it into chat or commit it.
 - Give the service account only Firebase Cloud Messaging API send access (`roles/firebasecloudmessaging.admin`); it does not get Firestore access.
 
@@ -22,7 +22,7 @@ This Worker replaces Firebase Cloud Functions for sending notifications. Firebas
 
    This uploads the key as an encrypted Cloudflare secret. Do not put the key in `wrangler.jsonc`, `.dev.vars`, or the app source. Delete the downloaded key after the secret is set.
 
-5. From the project root, publish the updated `firestore.rules`. If Firebase CLI asks for login, run `firebase login --reauth`, then:
+5. From the project root, publish the updated `firestore.rules`. It permits the manager to read Vlad's buyer token records and the manager's own token records only. If Firebase CLI asks for login, run `firebase login --reauth`, then:
 
    ```powershell
    firebase deploy --only firestore:rules

@@ -11,6 +11,7 @@ const ALLOWED_ORIGINS = new Set([
 const FCM_SCOPE = "https://www.googleapis.com/auth/firebase.messaging";
 const FCM_CHANNEL_ID = "depozit-updates";
 const MAX_DEVICE_TOKENS = 45;
+const MAX_MANAGER_TOKENS = 500;
 
 let cachedAccessToken = "";
 let cachedAccessTokenExpiry = 0;
@@ -152,7 +153,7 @@ async function verifyManagerIdToken(idToken, env) {
   }
 }
 
-async function getBuyerTokens(projectId, idToken) {
+async function queryDeviceTokens(projectId, idToken, role, uid, limit) {
   const endpoint = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/databases/(default)/documents:runQuery`;
   const result = await fetch(endpoint, {
     method: "POST",
@@ -164,14 +165,28 @@ async function getBuyerTokens(projectId, idToken) {
       structuredQuery: {
         from: [{ collectionId: "dispozitive_push" }],
         where: {
-          fieldFilter: {
-            field: { fieldPath: "role" },
-            op: "EQUAL",
-            value: { stringValue: "cumparator" }
+          compositeFilter: {
+            op: "AND",
+            filters: [
+              {
+                fieldFilter: {
+                  field: { fieldPath: "role" },
+                  op: "EQUAL",
+                  value: { stringValue: role }
+                }
+              },
+              {
+                fieldFilter: {
+                  field: { fieldPath: "uid" },
+                  op: "EQUAL",
+                  value: { stringValue: uid }
+                }
+              }
+            ]
           }
         },
         select: { fields: [{ fieldPath: "fcmToken" }] },
-        limit: MAX_DEVICE_TOKENS
+        limit
       }
     })
   });
@@ -180,10 +195,19 @@ async function getBuyerTokens(projectId, idToken) {
     throw new Error("firestore_query_failed");
   }
   const rows = await result.json().catch(() => []);
-  const tokens = rows
+  return rows
     .map((row) => row?.document?.fields?.fcmToken?.stringValue)
     .filter((token) => typeof token === "string" && token.length > 20);
-  return [...new Set(tokens)];
+}
+
+async function getBuyerTokens(projectId, idToken, env) {
+  if (!env.BUYER_UID || !env.MANAGER_UID) throw new Error("push_target_uids_missing");
+  const [buyerTokens, managerTokens] = await Promise.all([
+    queryDeviceTokens(projectId, idToken, "cumparator", env.BUYER_UID, MAX_DEVICE_TOKENS),
+    queryDeviceTokens(projectId, idToken, "manager", env.MANAGER_UID, MAX_MANAGER_TOKENS)
+  ]);
+  const managerTokenSet = new Set(managerTokens);
+  return [...new Set(buyerTokens)].filter((token) => !managerTokenSet.has(token));
 }
 
 async function sendFcmMessage(projectId, accessToken, token, title, body, tab) {
@@ -249,7 +273,7 @@ export default {
       const title = String(input.title || "Depozit Speranța").trim().slice(0, 80) || "Depozit Speranța";
       const body = String(input.body || "Lista de cumpărături este gata.").trim().slice(0, 240) || "Lista de cumpărături este gata.";
       const tab = input.tab === "cumparaturi" ? "cumparaturi" : "cumparaturi";
-      const tokens = await getBuyerTokens(env.FIREBASE_PROJECT_ID, bearer[1]);
+      const tokens = await getBuyerTokens(env.FIREBASE_PROJECT_ID, bearer[1], env);
       if (!tokens.length) {
         throw new HttpError(404, "Niciun dispozitiv cumpărător nu are notificările activate.");
       }

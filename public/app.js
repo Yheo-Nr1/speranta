@@ -386,12 +386,19 @@ function updateKnownProductsDatalist() {
 
 // --- NOTIFICĂRI PUSH PE BAZĂ DE ID (MANAGER -> CUMPARATOR) ---
 let nativePushListenersReady = false;
-let nativeRegistrationResolve = null;
+let nativeRegistrationPending = null;
 let pushTokenReadyForKey = null;
+let pushRegistrationForCurrentUser = null;
 
-async function persistPushTokenForRole(role, token) {
+async function persistPushTokenForRole(role, token, expectedUid = auth.currentUser?.uid) {
   const user = auth.currentUser;
-  if (!user || !token || !["manager", "cumparator"].includes(role)) return false;
+  if (!user || user.uid !== expectedUid || !token || !["manager", "cumparator"].includes(role)) return false;
+  const fixedRole = user.uid === FIXED_ACCOUNT_ROLES.manager.uid
+    ? "manager"
+    : user.uid === FIXED_ACCOUNT_ROLES.buyer.uid
+      ? "cumparator"
+      : null;
+  if (fixedRole && role !== fixedRole) return false;
 
   let installationId;
   const installationKey = `depozit_speranta_push_installation_${user.uid}_${role}`;
@@ -405,13 +412,26 @@ async function persistPushTokenForRole(role, token) {
     installationId = globalThis.crypto?.randomUUID?.() || `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
   }
 
+  if (auth.currentUser?.uid !== expectedUid) return false;
   await setDoc(
     doc(db, "dispozitive_push", `${role}_${installationId}`),
-    { role, uid: user.uid, fcmToken: token, actualizat_la: Timestamp.now() },
+    { role, uid: expectedUid, fcmToken: token, actualizat_la: Timestamp.now() },
     { merge: true }
   );
-  pushTokenReadyForKey = `${user.uid}:${role}`;
+  if (auth.currentUser?.uid !== expectedUid) return false;
+  pushTokenReadyForKey = `${expectedUid}:${role}`;
   return true;
+}
+
+function finishNativeRegistration(request, registered) {
+  if (!request || nativeRegistrationPending !== request) return;
+  nativeRegistrationPending = null;
+  clearTimeout(request.timeoutId);
+  request.resolve(Boolean(registered));
+}
+
+function cancelPendingNativeRegistration() {
+  if (nativeRegistrationPending) finishNativeRegistration(nativeRegistrationPending, false);
 }
 
 async function ensureNativePushListeners() {
@@ -419,20 +439,21 @@ async function ensureNativePushListeners() {
   if (nativePushListenersReady) return true;
 
   await NATIVE_PUSH.addListener("registration", async ({ value }) => {
+    const request = nativeRegistrationPending;
+    if (!request) return;
     let registered = false;
     try {
-      const role = isAdmin ? "manager" : "cumparator";
-      registered = await persistPushTokenForRole(role, value);
+      if (auth.currentUser?.uid === request.uid) {
+        registered = await persistPushTokenForRole(request.role, value, request.uid);
+      }
     } catch (err) {
       console.warn("Tokenul push nu a putut fi salvat:", err);
     }
-    nativeRegistrationResolve?.(registered);
-    nativeRegistrationResolve = null;
+    finishNativeRegistration(request, registered);
   });
   await NATIVE_PUSH.addListener("registrationError", (error) => {
     console.warn("Înregistrarea push native a eșuat:", error);
-    nativeRegistrationResolve?.(false);
-    nativeRegistrationResolve = null;
+    finishNativeRegistration(nativeRegistrationPending, false);
   });
   await NATIVE_PUSH.addListener("pushNotificationReceived", (notification) => {
     const title = notification?.title || "Depozit Speranța";
@@ -465,7 +486,8 @@ async function ensureNativePushListeners() {
 
 async function registerDeviceTokenForId(role, { askPermission = false } = {}) {
   try {
-    if (!auth.currentUser) return false;
+    const user = auth.currentUser;
+    if (!user) return false;
 
     if (IS_NATIVE_APP) {
       if (!NATIVE_PUSH) return false;
@@ -475,17 +497,24 @@ async function registerDeviceTokenForId(role, { askPermission = false } = {}) {
       }
       if (permission.receive !== "granted") return false;
       if (!await ensureNativePushListeners()) return false;
+      if (auth.currentUser?.uid !== user.uid) return false;
 
-      const tokenSaved = new Promise((resolve) => {
-        nativeRegistrationResolve = resolve;
-        setTimeout(() => {
-          if (nativeRegistrationResolve === resolve) {
-            nativeRegistrationResolve = null;
-            resolve(false);
-          }
-        }, 15000);
-      });
-      await NATIVE_PUSH.register();
+      if (nativeRegistrationPending?.uid === user.uid && nativeRegistrationPending?.role === role) {
+        return await nativeRegistrationPending.promise;
+      }
+      cancelPendingNativeRegistration();
+
+      let resolveTokenSaved;
+      const tokenSaved = new Promise((resolve) => { resolveTokenSaved = resolve; });
+      const request = { uid: user.uid, role, resolve: resolveTokenSaved, promise: tokenSaved, timeoutId: null };
+      request.timeoutId = setTimeout(() => finishNativeRegistration(request, false), 15000);
+      nativeRegistrationPending = request;
+      try {
+        await NATIVE_PUSH.register();
+      } catch (err) {
+        cancelPendingNativeRegistration();
+        throw err;
+      }
       return await tokenSaved;
     }
 
@@ -493,13 +522,23 @@ async function registerDeviceTokenForId(role, { askPermission = false } = {}) {
     if (!FCM_VAPID_KEY || Notification.permission !== "granted") return false;
     const swReg = await navigator.serviceWorker.register("/sw.js");
     const token = await getToken(messaging, { vapidKey: FCM_VAPID_KEY, serviceWorkerRegistration: swReg });
-    return await persistPushTokenForRole(role, token);
+    return await persistPushTokenForRole(role, token, user.uid);
   } catch (err) {
     console.warn("Nu s-a putut înregistra token-ul FCM:", err);
-    nativeRegistrationResolve?.(false);
-    nativeRegistrationResolve = null;
+    cancelPendingNativeRegistration();
     return false;
   }
+}
+
+function registerCurrentDeviceForRole(role, options = {}) {
+  const user = auth.currentUser;
+  if (!user) return Promise.resolve(false);
+  const registration = { uid: user.uid, role, promise: null };
+  registration.promise = registerDeviceTokenForId(role, options).finally(() => {
+    if (pushRegistrationForCurrentUser === registration) pushRegistrationForCurrentUser = null;
+  });
+  pushRegistrationForCurrentUser = registration;
+  return registration.promise;
 }
 
 async function updatePushOptInCard() {
@@ -548,7 +587,7 @@ window.enablePushNotifications = async () => {
       console.error("Native push plugin is not available in this app build.");
       return window.showNotice("Componenta de notificări lipsește din această versiune. Instalează ultima actualizare a aplicației și încearcă din nou.", "error");
     }
-    const registered = await registerDeviceTokenForId(isAdmin ? "manager" : "cumparator", { askPermission: true });
+    const registered = await registerCurrentDeviceForRole(isAdmin ? "manager" : "cumparator", { askPermission: true });
     if (registered) {
       window.showNotice("Notificările sunt activate pe acest dispozitiv.", "success");
     } else {
@@ -584,7 +623,7 @@ window.enablePushNotifications = async () => {
     return window.showNotice("Notificările sunt dezactivate. Le poți permite din setările browserului.", "error");
   }
 
-  const registered = await registerDeviceTokenForId(isAdmin ? "manager" : "cumparator");
+  const registered = await registerCurrentDeviceForRole(isAdmin ? "manager" : "cumparator");
   if (registered) window.showNotice("Notificările sunt activate pe acest dispozitiv.", "success");
   else window.showNotice("Nu s-a putut înregistra dispozitivul. Verifică conexiunea și încearcă din nou.", "error");
   await updatePushOptInCard();
@@ -605,6 +644,14 @@ window.trimiteNotificareListaGata = async (targetId = "cumparator") => {
 
   try {
     if (!auth.currentUser) throw new Error("Autentifică-te din nou pentru a trimite notificarea.");
+    const senderUid = auth.currentUser.uid;
+    if (senderUid === FIXED_ACCOUNT_ROLES.manager.uid) {
+      const registration = pushRegistrationForCurrentUser;
+      if (registration?.uid === senderUid && registration.role === "manager") {
+        await registration.promise;
+      }
+      if (auth.currentUser?.uid !== senderUid) throw new Error("Sesiunea s-a schimbat. Intră din nou în cont.");
+    }
     const idToken = await auth.currentUser.getIdToken();
     const resp = await fetch(PUSH_API_ENDPOINT, {
       method: "POST",
@@ -627,7 +674,7 @@ window.trimiteNotificareListaGata = async (targetId = "cumparator") => {
     console.error("Nu s-a putut contacta serverul de notificări:", err);
     window.showNotice(
       isNetworkFailure
-        ? "Serverul de notificări nu poate fi contactat. Verifică internetul și încearcă din nou."
+        ? "Aplicația nu a putut deschide conexiunea către serverul de notificări. Verifică dacă ai ultima versiune a aplicației și încearcă din nou."
         : getFriendlyFirebaseError(err, "Eroare la trimiterea notificării."),
       "error"
     );
@@ -763,7 +810,7 @@ async function activateAuthenticatedUi({ adminFlag, displayName }) {
   }
   updateConnectionStatus();
 
-  registerDeviceTokenForId(isAdmin ? "manager" : "cumparator").then(updatePushOptInCard);
+  registerCurrentDeviceForRole(isAdmin ? "manager" : "cumparator").then(updatePushOptInCard);
   updatePushOptInCard();
 
   const rolePill = document.getElementById("role-pill");
@@ -834,6 +881,8 @@ document.getElementById("logout-btn")?.addEventListener("click", async () => {
       await signOut(auth);
     }
   } finally {
+    cancelPendingNativeRegistration();
+    pushRegistrationForCurrentUser = null;
     isAdmin = false;
     pushTokenReadyForKey = null;
     appScreen?.classList.add("hidden");
@@ -915,7 +964,11 @@ async function resolveUserRole(user) {
 }
 
 onAuthStateChanged(auth, async (user) => {
+  if (nativeRegistrationPending && nativeRegistrationPending.uid !== user?.uid) {
+    cancelPendingNativeRegistration();
+  }
   if (!user) {
+    pushRegistrationForCurrentUser = null;
     pushTokenReadyForKey = null;
     [unsubProvizii, unsubShopping, unsubUsageHistory, unsubMenuSettings, unsubUsersList].forEach((unsubscribe) => unsubscribe?.());
     unsubProvizii = unsubShopping = unsubUsageHistory = unsubMenuSettings = unsubUsersList = null;
