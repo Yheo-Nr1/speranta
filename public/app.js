@@ -373,6 +373,7 @@ function updateKnownProductsDatalist() {
 // --- NOTIFICĂRI PUSH PE BAZĂ DE ID (MANAGER -> CUMPARATOR) ---
 let nativePushListenersReady = false;
 let nativeRegistrationResolve = null;
+let pushTokenReadyForKey = null;
 
 async function persistPushTokenForRole(role, token) {
   const user = auth.currentUser;
@@ -395,6 +396,7 @@ async function persistPushTokenForRole(role, token) {
     { role, uid: user.uid, fcmToken: token, actualizat_la: Timestamp.now() },
     { merge: true }
   );
+  pushTokenReadyForKey = `${user.uid}:${role}`;
   return true;
 }
 
@@ -485,6 +487,42 @@ async function registerDeviceTokenForId(role, { askPermission = false } = {}) {
   }
 }
 
+async function updatePushOptInCard() {
+  const card = document.getElementById("push-opt-in-card");
+  if (!card) return;
+  if (!auth.currentUser) {
+    card.classList.add("hidden");
+    return;
+  }
+
+  let permission = "unsupported";
+  try {
+    if (IS_NATIVE_APP && NATIVE_PUSH) {
+      const result = await NATIVE_PUSH.checkPermissions();
+      permission = result?.receive || "prompt";
+    } else if ("Notification" in window) {
+      permission = Notification.permission;
+    }
+  } catch {
+    permission = "prompt";
+  }
+
+  const currentRole = isAdmin ? "manager" : "cumparator";
+  const tokenRegistered = pushTokenReadyForKey === `${auth.currentUser.uid}:${currentRole}`;
+  card.classList.toggle("hidden", permission === "granted" && tokenRegistered);
+  const copy = document.getElementById("push-opt-in-copy");
+  if (!copy) return;
+  if (permission === "granted" && !tokenRegistered) {
+    copy.textContent = "Permisiunea este activă, dar telefonul nu s-a conectat încă la server. Apasă butonul pentru a încerca din nou.";
+  } else if (permission === "denied") {
+    copy.textContent = "Permisiunea este blocată. Activează notificările pentru Depozit Speranța din setările telefonului sau ale browserului.";
+  } else if (permission === "unsupported") {
+    copy.textContent = "Acest dispozitiv sau browser nu acceptă notificări push.";
+  } else {
+    copy.textContent = "Activează notificările ca să vezi când lista de cumpărături este actualizată.";
+  }
+}
+
 window.enablePushNotifications = async () => {
   if (!auth.currentUser) {
     return window.showNotice("Intră în cont cu utilizatorul tău pentru a activa notificările.", "error");
@@ -494,6 +532,7 @@ window.enablePushNotifications = async () => {
     const registered = await registerDeviceTokenForId(isAdmin ? "manager" : "cumparator", { askPermission: true });
     if (registered) window.showNotice("Notificările sunt activate pe acest dispozitiv.", "success");
     else window.showNotice("Nu s-a putut activa notificarea. Verifică permisiunea din setările telefonului și încearcă din nou.", "error");
+    await updatePushOptInCard();
     return;
   }
 
@@ -512,12 +551,14 @@ window.enablePushNotifications = async () => {
 
   const permission = await Notification.requestPermission();
   if (permission !== "granted") {
+    await updatePushOptInCard();
     return window.showNotice("Notificările sunt dezactivate. Le poți permite din setările browserului.", "error");
   }
 
   const registered = await registerDeviceTokenForId(isAdmin ? "manager" : "cumparator");
   if (registered) window.showNotice("Notificările sunt activate pe acest dispozitiv.", "success");
   else window.showNotice("Nu s-a putut înregistra dispozitivul. Verifică conexiunea și încearcă din nou.", "error");
+  await updatePushOptInCard();
 };
 
 document.querySelectorAll(".enable-push-btn").forEach((button) => {
@@ -618,6 +659,7 @@ if (ansaEndEl) ansaEndEl.value = todayIsoDefault;
 // --- ECRANE WELCOME & LOGIN ---
 const welcomeScreen = document.getElementById("welcome-screen");
 const loginScreen = document.getElementById("login-screen");
+const authStartupScreen = document.getElementById("auth-startup-screen");
 const appScreen = document.getElementById("app-screen");
 const loginForm = document.getElementById("login-form");
 const loginError = document.getElementById("login-error");
@@ -633,12 +675,6 @@ document.getElementById("go-login-btn")?.addEventListener("click", () => {
 document.getElementById("back-welcome-btn")?.addEventListener("click", () => {
   loginScreen?.classList.add("hidden");
   appScreen?.classList.add("hidden");
-  welcomeScreen?.classList.remove("hidden");
-});
-
-document.getElementById("header-intro-btn")?.addEventListener("click", () => {
-  appScreen?.classList.add("hidden");
-  loginScreen?.classList.add("hidden");
   welcomeScreen?.classList.remove("hidden");
 });
 
@@ -662,6 +698,7 @@ async function activateAuthenticatedUi({ adminFlag, displayName }) {
   welcomeScreen?.classList.add("hidden");
   loginScreen?.classList.add("hidden");
   appScreen?.classList.remove("hidden");
+  authStartupScreen?.classList.add("hidden");
 
   const respInput = document.getElementById("use-responsible-input");
   if (respInput) respInput.value = currentUserName;
@@ -690,7 +727,8 @@ async function activateAuthenticatedUi({ adminFlag, displayName }) {
   }
   updateConnectionStatus();
 
-  registerDeviceTokenForId(isAdmin ? "manager" : "cumparator");
+  registerDeviceTokenForId(isAdmin ? "manager" : "cumparator").then(updatePushOptInCard);
+  updatePushOptInCard();
 
   const rolePill = document.getElementById("role-pill");
   const greetingText = document.getElementById("greeting-text");
@@ -761,9 +799,12 @@ document.getElementById("logout-btn")?.addEventListener("click", async () => {
     }
   } finally {
     isAdmin = false;
+    pushTokenReadyForKey = null;
     appScreen?.classList.add("hidden");
     loginScreen?.classList.add("hidden");
+    authStartupScreen?.classList.add("hidden");
     welcomeScreen?.classList.remove("hidden");
+    document.getElementById("push-opt-in-card")?.classList.add("hidden");
     window.showNotice("Te-ai deconectat.");
   }
 });
@@ -773,8 +814,8 @@ async function resolveUserRole(user) {
   const emailDocId = userEmail.replace(/[^a-z0-9]/g, "_");
   let uidProfileData = null;
   let emailProfileData = null;
-  let profileData = null;
   let hasAdminClaim = false;
+  let profileReadFailed = false;
   try {
     const tokenResult = await user.getIdTokenResult();
     hasAdminClaim = tokenResult.claims?.admin === true;
@@ -784,19 +825,28 @@ async function resolveUserRole(user) {
       const managedProfileSnap = await getDoc(doc(db, "utilizatori", emailDocId));
       if (managedProfileSnap.exists()) {
         const managedProfile = managedProfileSnap.data();
-        if (String(managedProfile.email || "").trim().toLowerCase() === userEmail) emailProfileData = managedProfile;
+        if (String(managedProfile.email || "").trim().toLowerCase() === userEmail) {
+          emailProfileData = managedProfile;
+        }
       }
     }
   } catch (err) {
+    profileReadFailed = true;
     console.error("Nu s-a putut citi rolul utilizatorului:", err);
   }
 
-  const uidRole = String(uidProfileData?.rol || "").toLowerCase();
-  profileData = ["admin", "manager"].includes(uidRole)
+  const uidRole = String(uidProfileData?.rol || uidProfileData?.role || "").trim().toLowerCase();
+  const emailRole = String(emailProfileData?.rol || emailProfileData?.role || "").trim().toLowerCase();
+  const uidIsManager = ["admin", "manager"].includes(uidRole);
+  const emailIsManager = ["admin", "manager"].includes(emailRole);
+  const profileData = uidIsManager
     ? uidProfileData
-    : emailProfileData || uidProfileData;
+    : emailIsManager
+      ? emailProfileData
+      : emailProfileData || uidProfileData;
 
-  if (!uidProfileData && !emailProfileData && !hasAdminClaim) {
+  // A temporary rules or network error must never create a buyer profile over an existing manager profile.
+  if (!uidProfileData && !emailProfileData && !hasAdminClaim && !profileReadFailed) {
     try {
       await setDoc(doc(db, "utilizatori", user.uid), {
         email: user.email || "",
@@ -809,29 +859,42 @@ async function resolveUserRole(user) {
     }
   }
 
-  const roleVal = String(profileData?.rol || "").toLowerCase();
-  const isManager = hasAdminClaim || roleVal === "admin" || roleVal === "manager";
+  const roleVal = String(profileData?.rol || profileData?.role || "").trim().toLowerCase();
+  const isManager = hasAdminClaim || uidIsManager || emailIsManager || roleVal === "admin" || roleVal === "manager";
   return {
     isAdmin: isManager,
+    roleReadFailed: profileReadFailed,
     displayName: profileData?.nume || user.displayName || (isManager ? "Manager Speranța" : user.email || "Utilizator")
   };
 }
 
 onAuthStateChanged(auth, async (user) => {
   if (!user) {
+    pushTokenReadyForKey = null;
     [unsubProvizii, unsubShopping, unsubUsageHistory, unsubMenuSettings, unsubUsersList].forEach((unsubscribe) => unsubscribe?.());
     unsubProvizii = unsubShopping = unsubUsageHistory = unsubMenuSettings = unsubUsersList = null;
     realtimeListenerState = { pantry: false, shopping: false, usage: false };
     updateConnectionStatus();
     appScreen?.classList.add("hidden");
+    loginScreen?.classList.add("hidden");
+    authStartupScreen?.classList.add("hidden");
+    welcomeScreen?.classList.remove("hidden");
+    document.getElementById("push-opt-in-card")?.classList.add("hidden");
     return;
   }
 
+  welcomeScreen?.classList.add("hidden");
+  loginScreen?.classList.add("hidden");
+  authStartupScreen?.classList.remove("hidden");
   const roleInfo = await resolveUserRole(user);
+  authStartupScreen?.classList.add("hidden");
   await activateAuthenticatedUi({
     adminFlag: roleInfo.isAdmin,
     displayName: roleInfo.displayName
   });
+  if (roleInfo.roleReadFailed) {
+    window.showNotice("Nu am putut verifica rolul contului din Firebase. Verifică conexiunea și regulile Firestore.", "error");
+  }
 });
 
 function startUsersManagementListener() {

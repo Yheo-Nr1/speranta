@@ -187,74 +187,27 @@
       class="fixed right-4 left-4 z-50 mx-auto hidden max-w-sm rounded-2xl border px-4 py-3 text-sm font-medium text-white shadow-2xl backdrop-blur-md">
     </div>
 
-    <!-- ECRAN 1: WELCOME -->
-    <section id="welcome-screen" class="safe-top safe-bottom relative min-h-screen overflow-hidden bg-[#070b14] text-white">
-      <div class="pointer-events-none absolute -top-32 left-1/2 h-[420px] w-[760px] -translate-x-1/2 rounded-full bg-orange-500/15 blur-3xl"></div>
-      <div class="relative mx-auto flex min-h-screen max-w-6xl flex-col justify-between px-4 pb-6 pt-3 sm:px-8">
-        <header class="flex items-center justify-between gap-3">
-          <div class="flex min-w-0 items-center gap-3">
-            <img src="./images/speranta-logo.jpg" alt="Depozit Speranța"
-              onerror="if(this.src!==window.FALLBACK_LOGO_SVG)this.src=window.FALLBACK_LOGO_SVG"
-              class="h-11 w-11 shrink-0 rounded-2xl object-cover ring-1 ring-white/15" />
-            <div class="min-w-0">
-              <p class="truncate text-[10px] font-semibold tracking-[0.18em] text-orange-400 uppercase">Centru Speranța</p>
-              <p class="truncate text-base font-bold tracking-tight text-white">Depozit Speranța</p>
-            </div>
-          </div>
-          <button id="go-login-btn" type="button" class="figma-btn-secondary shrink-0 px-3.5 text-xs sm:text-sm">
-            Intră în cont →
-          </button>
-        </header>
+    <!-- LOADING: RESTAURAREA SESIUNII -->
+    <section id="auth-startup-screen" class="safe-top safe-bottom flex min-h-screen items-center justify-center bg-[#070b14] px-6 text-white">
+      <div class="flex flex-col items-center gap-4 text-center">
+        <img src="./images/speranta-logo.jpg" alt="" onerror="if(this.src!==window.FALLBACK_LOGO_SVG)this.src=window.FALLBACK_LOGO_SVG"
+          class="h-16 w-16 rounded-2xl object-cover ring-1 ring-white/15" />
+        <p class="text-lg font-bold tracking-tight">Depozit Speranța</p>
+        <span class="h-5 w-5 animate-spin rounded-full border-2 border-white/20 border-t-orange-400" aria-hidden="true"></span>
+        <span class="sr-only">Se verifică sesiunea</span>
+      </div>
+    </section>
 
-        <main class="my-auto grid items-center gap-8 py-8 lg:grid-cols-12">
-          <div class="space-y-5 lg:col-span-7">
-            <div class="inline-flex items-center gap-2 rounded-full border border-orange-500/30 bg-orange-500/10 px-3.5 py-1.5 text-xs font-medium text-orange-200">
-              <span class="h-2 w-2 rounded-full bg-orange-400"></span>
-              Gestiune alimente FIFO · Trasabilitate ANSA
-            </div>
-            <h1 class="text-3xl font-extrabold tracking-tight text-white sm:text-5xl lg:text-[54px] lg:leading-[1.08]">
-              Fiecare masă pregătită cu <span class="text-orange-400">ordine și grijă</span>.
-            </h1>
-            <p class="max-w-2xl text-sm leading-6 text-slate-300 sm:text-lg sm:leading-7">
-              Platforma internă pentru evidența stocurilor pe loturi FIFO, lista de cumpărături în timp real,
-              planificarea meniului pe 10 zile, scanarea facturilor și rapoartele de trasabilitate.
-            </p>
-            <div class="flex flex-col gap-3 pt-1 sm:flex-row sm:items-center">
-              <button type="button" onclick="document.getElementById('go-login-btn')?.click()" class="figma-btn-primary w-full px-6 text-sm sm:w-auto sm:text-base">
-                Autentificare în aplicație
-              </button>
-              <span class="text-center text-xs text-slate-400 sm:text-left">Acces securizat pentru echipa centrului</span>
-            </div>
-          </div>
-
-          <div class="grid gap-3.5 sm:grid-cols-2 lg:col-span-5">
-            <div class="figma-panel p-4 sm:p-5">
-              <p class="text-xs font-semibold tracking-wider text-orange-400 uppercase">01 · FIFO</p>
-              <h2 class="mt-1.5 text-base font-bold text-white">Consum pe loturi</h2>
-              <p class="mt-1 text-xs leading-5 text-slate-300">Loturile mai vechi ies primele pentru a reduce risipa alimentară.</p>
-            </div>
-            <div class="figma-panel p-4 sm:p-5">
-              <p class="text-xs font-semibold tracking-wider text-emerald-400 uppercase">02 · Facturi</p>
-              <h2 class="mt-1.5 text-base font-bold text-white">Scanare &amp; intrări</h2>
-              <p class="mt-1 text-xs leading-5 text-slate-300">Extragi rapid produsele și cantitățile direct în cămară.</p>
-            </div>
-            <div class="figma-panel p-4 sm:p-5">
-              <p class="text-xs font-semibold tracking-wider text-sky-400 uppercase">03 · Meniu</p>
-              <h2 class="mt-1.5 text-base font-bold text-white">Ciclu de 10 zile</h2>
-              <p class="mt-1 text-xs leading-5 text-slate-300">Calculezi necesarul pentru 40 de porții și actualizezi cumpărăturile.</p>
-            </div>
-            <div class="figma-panel p-4 sm:p-5">
-              <p class="text-xs font-semibold tracking-wider text-amber-400 uppercase">04 · ANSA</p>
-              <h2 class="mt-1.5 text-base font-bold text-white">Jurnal complet</h2>
-              <p class="mt-1 text-xs leading-5 text-slate-300">Istoric clar al intrărilor și ieșirilor, gata de export Excel.</p>
-            </div>
-          </div>
-        </main>
-
-        <footer class="flex flex-wrap items-center justify-between gap-2 border-t border-white/[.07] pt-4 text-xs text-slate-400">
-          <span>Depozit Speranța · Evidență internă</span>
-          <span>Sincronizare cloud în timp real</span>
-        </footer>
+    <!-- ECRAN 1: AUTENTIFICARE -->
+    <section id="welcome-screen" class="hidden safe-top safe-bottom flex min-h-screen items-center justify-center bg-[#070b14] px-6 text-white">
+      <div class="flex w-full max-w-sm flex-col items-center gap-7 text-center">
+        <img src="./images/speranta-logo.jpg" alt="Depozit Speranța"
+          onerror="if(this.src!==window.FALLBACK_LOGO_SVG)this.src=window.FALLBACK_LOGO_SVG"
+          class="h-24 w-24 rounded-3xl object-cover ring-1 ring-white/15 shadow-2xl shadow-orange-950/30" />
+        <h1 class="text-3xl font-extrabold tracking-tight text-white">Depozit Speranța</h1>
+        <button id="go-login-btn" type="button" class="figma-btn-primary w-full px-6 text-base">
+          Loghează-te
+        </button>
       </div>
     </section>
 
@@ -268,8 +221,7 @@
                 onerror="if(this.src!==window.FALLBACK_LOGO_SVG)this.src=window.FALLBACK_LOGO_SVG"
                 class="h-10 w-10 rounded-xl object-cover" />
               <div>
-                <p class="text-xs font-semibold text-orange-400">Depozit Speranța</p>
-                <h1 class="text-xl font-bold text-white">Autentificare</h1>
+                <h1 class="text-xl font-bold text-white">Depozit Speranța</h1>
               </div>
             </div>
             <button id="back-welcome-btn" type="button" class="text-xs font-medium text-slate-400 hover:text-white">
@@ -279,8 +231,8 @@
 
           <form id="login-form" class="space-y-4">
             <div>
-              <label for="login-email" class="mb-1.5 block text-xs font-medium text-slate-300">Utilizator sau email</label>
-              <input id="login-email" type="text" required autocomplete="username" placeholder="admin sau nume@exemplu.ro"
+              <label for="login-email" class="mb-1.5 block text-xs font-medium text-slate-300">Email</label>
+              <input id="login-email" type="email" required autocomplete="username" placeholder="nume@exemplu.ro"
                 class="figma-input w-full text-sm" />
             </div>
             <div>
@@ -292,7 +244,7 @@
             <div id="login-error" class="hidden rounded-xl border border-red-500/40 bg-red-950/60 px-3.5 py-2.5 text-xs text-red-200"></div>
 
             <button id="login-submit-btn" type="submit" class="figma-btn-primary w-full text-sm">
-              Conectează-te
+              Loghează-te
             </button>
           </form>
 
@@ -376,9 +328,6 @@
               </div>
             </div>
             <div class="flex items-center gap-2">
-              <button id="header-intro-btn" type="button" class="figma-btn-secondary flex-1 text-xs">
-                Prezentare
-              </button>
               <button id="logout-btn" type="button" class="figma-btn-secondary text-xs text-red-300 hover:border-red-500/30">
                 Ieșire
               </button>
@@ -430,6 +379,18 @@
           </header>
 
           <main class="mx-auto w-full max-w-6xl flex-1 space-y-5 px-4 pt-5 sm:px-7">
+            <section id="push-opt-in-card" aria-labelledby="push-opt-in-title" class="hidden figma-panel flex flex-col gap-4 border border-orange-400/25 bg-orange-500/[.06] p-4 sm:flex-row sm:items-center sm:justify-between sm:p-5">
+              <div class="flex items-start gap-3">
+                <span class="mt-0.5 text-xl" aria-hidden="true">🔔</span>
+                <div>
+                  <h2 id="push-opt-in-title" class="text-sm font-bold text-white">Primește notificări</h2>
+                  <p id="push-opt-in-copy" class="mt-1 text-xs leading-5 text-slate-300">Activează notificările ca să vezi când lista de cumpărături este actualizată.</p>
+                </div>
+              </div>
+              <button type="button" class="enable-push-btn figma-btn-primary shrink-0 px-4 text-sm">
+                Activează notificările
+              </button>
+            </section>
             <!-- TAB 1: CĂMARĂ FIFO -->
             <section id="tab-camara" class="tab-content admin-only space-y-5">
               <div id="pantry-stats-grid" class="grid grid-cols-2 gap-3 xl:grid-cols-4">
@@ -1058,11 +1019,6 @@
             class="tab-btn admin-only figma-btn-secondary justify-start px-4 text-xs">
             <span>🛡️</span>
             <span>Admin &amp; Roluri</span>
-          </button>
-          <button type="button" onclick="document.getElementById('header-intro-btn')?.click(); toggleMobileMoreMenu(false);"
-            class="figma-btn-secondary justify-start px-4 text-xs">
-            <span>ℹ️</span>
-            <span>Prezentare</span>
           </button>
           <button type="button" onclick="document.getElementById('logout-btn')?.click(); toggleMobileMoreMenu(false);"
             class="figma-btn-secondary justify-start px-4 text-xs text-red-300">
