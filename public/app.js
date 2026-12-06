@@ -610,7 +610,14 @@ window.trimiteNotificareListaGata = async (targetId = "cumparator") => {
     }
     window.showNotice("Notificarea a fost trimisă pe dispozitivele cumpărătorilor cu notificările activate.", "success");
   } catch (err) {
-    window.showNotice(getFriendlyFirebaseError(err, "Eroare la trimiterea notificării."), "error");
+    const isNetworkFailure = err instanceof TypeError && /fetch/i.test(String(err.message || ""));
+    console.error("Nu s-a putut contacta serverul de notificări:", err);
+    window.showNotice(
+      isNetworkFailure
+        ? "Serverul de notificări nu poate fi contactat. Verifică internetul și încearcă din nou."
+        : getFriendlyFirebaseError(err, "Eroare la trimiterea notificării."),
+      "error"
+    );
   } finally {
     if (btn) btn.disabled = false;
   }
