@@ -34,9 +34,7 @@ const FIREBASE_FUNCTIONS_ORIGIN = "https://europe-west1-speranta-bulboaca.cloudf
 const VISION_INVOICE_ENDPOINT = IS_NATIVE_APP
   ? `${FIREBASE_FUNCTIONS_ORIGIN}/scanInvoice`
   : "/api/scan-invoice";
-const PUSH_API_ENDPOINT = IS_NATIVE_APP
-  ? `${FIREBASE_FUNCTIONS_ORIGIN}/sendPush`
-  : "/api/send-push";
+const PUSH_API_ENDPOINT = "https://depozit-speranta.teo-speranta-push.workers.dev/send-push";
 const FCM_VAPID_KEY = "BP2Sb7O6rUsfaH70q7bgcNy5xhvZfW4wKFCKoDvbEAYdeAu7cW-HclobZjrSO0j5HNniZSvPfL_0WSA88cv6Rg8";
 const NATIVE_PUSH = window.capacitorPushNotifications?.PushNotifications;
 

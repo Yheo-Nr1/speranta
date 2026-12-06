@@ -1,0 +1,22 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "depozit-speranta",
+  "compatibility_date": "2026-12-01",
+  "observability": {
+    "enabled": true
+  },
+  "assets": {
+    "directory": "public",
+    "binding": "ASSETS",
+    "run_worker_first": [
+      "/send-push",
+      "/health"
+    ]
+  },
+  "main": "cloudflare/send-push/src/index.js",
+  "vars": {
+    "FIREBASE_PROJECT_ID": "speranta-bulboaca",
+    "FIREBASE_WEB_API_KEY": "AIzaSyA73dc8GmXaqCCNB80k0ZwBVsKcGOCU_Fg",
+    "MANAGER_UID": "utcmfzN2aWhshffi3J6rBAWc33s1"
+  }
+}

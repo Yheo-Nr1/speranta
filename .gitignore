@@ -67,3 +67,15 @@ node_modules/
 
 # dataconnect generated files
 .dataconnect
+
+# Cloudflare push sender credentials
+cloudflare/send-push/.dev.vars
+cloudflare/send-push/.dev.vars.*
+!cloudflare/send-push/.dev.vars.example
+cloudflare/send-push/service-account*.json
+
+# wrangler files
+.wrangler
+.dev.vars*
+!.dev.vars.example
+!.env.example

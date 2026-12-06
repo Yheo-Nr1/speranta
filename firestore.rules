@@ -88,7 +88,8 @@ service cloud.firestore {
         request.resource.data.actualizat_la is timestamp &&
         ((request.resource.data.role == 'manager' && isManager()) ||
           (request.resource.data.role == 'cumparator' && !isManager()));
-      allow read, delete: if false;
+      allow get, list: if isManager() && resource.data.role == 'cumparator';
+      allow delete: if false;
     }
 
     match /provizii/{document=**} {
