@@ -13,6 +13,13 @@ service cloud.firestore {
       return profile.rol is string && profile.rol in ['admin', 'manager'];
     }
 
+    function hasMatchingEmailProfile() {
+      return request.auth.token.email is string &&
+        exists(/databases/$(database)/documents/utilizatori/$(emailProfileId())) &&
+        get(/databases/$(database)/documents/utilizatori/$(emailProfileId())).data.email is string &&
+        get(/databases/$(database)/documents/utilizatori/$(emailProfileId())).data.email.lower() == request.auth.token.email.lower();
+    }
+
     function canReadOwnEmailProfile(userId) {
       return request.auth.token.email is string && userId == emailProfileId() &&
         (!exists(/databases/$(database)/documents/utilizatori/$(userId)) ||
@@ -22,13 +29,13 @@ service cloud.firestore {
 
     function isManager() {
       return signedIn() && (
-        request.auth.token.admin == true ||
-        (exists(/databases/$(database)/documents/utilizatori/$(request.auth.uid)) &&
-          hasManagerRole(get(/databases/$(database)/documents/utilizatori/$(request.auth.uid)).data)) ||
-        (request.auth.token.email is string &&
-          exists(/databases/$(database)/documents/utilizatori/$(emailProfileId())) &&
-          get(/databases/$(database)/documents/utilizatori/$(emailProfileId())).data.email.lower() == request.auth.token.email.lower() &&
-          hasManagerRole(get(/databases/$(database)/documents/utilizatori/$(emailProfileId())).data))
+        (hasMatchingEmailProfile() &&
+          hasManagerRole(get(/databases/$(database)/documents/utilizatori/$(emailProfileId())).data)) ||
+        (!hasMatchingEmailProfile() && (
+          request.auth.token.admin == true ||
+          (exists(/databases/$(database)/documents/utilizatori/$(request.auth.uid)) &&
+            hasManagerRole(get(/databases/$(database)/documents/utilizatori/$(request.auth.uid)).data))
+        ))
       );
     }
 

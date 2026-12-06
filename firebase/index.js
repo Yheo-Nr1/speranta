@@ -64,17 +64,20 @@ function isTransientBusyError(err) {
 }
 
 async function hasManagerAccess(user) {
-  if (user.admin === true) return true;
   const db = admin.firestore();
-  const uidProfile = await db.collection("utilizatori").doc(user.uid).get();
-  const uidRole = String(uidProfile.data()?.rol || "").toLowerCase();
-  if (["admin", "manager"].includes(uidRole)) return true;
-
   const email = String(user.email || "").trim().toLowerCase();
-  if (!email) return false;
-  const emailProfile = await db.collection("utilizatori").doc(email.replace(/[^a-z0-9]/g, "_")).get();
-  return String(emailProfile.data()?.email || "").trim().toLowerCase() === email &&
-    ["admin", "manager"].includes(String(emailProfile.data()?.rol || "").toLowerCase());
+  if (email) {
+    const emailProfile = await db.collection("utilizatori").doc(email.replace(/[^a-z0-9]/g, "_")).get();
+    const emailProfileData = emailProfile.data();
+    if (String(emailProfileData?.email || "").trim().toLowerCase() === email) {
+      return ["admin", "manager"].includes(String(emailProfileData?.rol || "").trim().toLowerCase());
+    }
+  }
+
+  if (user.admin === true) return true;
+  const uidProfile = await db.collection("utilizatori").doc(user.uid).get();
+  const uidRole = String(uidProfile.data()?.rol || "").trim().toLowerCase();
+  return ["admin", "manager"].includes(uidRole);
 }
 
 async function verifyManagerRequest(req) {

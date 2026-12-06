@@ -839,11 +839,7 @@ async function resolveUserRole(user) {
   const emailRole = String(emailProfileData?.rol || emailProfileData?.role || "").trim().toLowerCase();
   const uidIsManager = ["admin", "manager"].includes(uidRole);
   const emailIsManager = ["admin", "manager"].includes(emailRole);
-  const profileData = uidIsManager
-    ? uidProfileData
-    : emailIsManager
-      ? emailProfileData
-      : emailProfileData || uidProfileData;
+  const profileData = emailProfileData || uidProfileData;
 
   // A temporary rules or network error must never create a buyer profile over an existing manager profile.
   if (!uidProfileData && !emailProfileData && !hasAdminClaim && !profileReadFailed) {
@@ -859,8 +855,13 @@ async function resolveUserRole(user) {
     }
   }
 
-  const roleVal = String(profileData?.rol || profileData?.role || "").trim().toLowerCase();
-  const isManager = hasAdminClaim || uidIsManager || emailIsManager || roleVal === "admin" || roleVal === "manager";
+  // The exact email profile is authoritative: an old UID role or token claim must not
+  // keep a buyer elevated or demote an account with an explicit manager profile.
+  const isManager = profileReadFailed
+    ? false
+    : emailProfileData
+      ? emailIsManager
+      : hasAdminClaim || uidIsManager;
   return {
     isAdmin: isManager,
     roleReadFailed: profileReadFailed,
