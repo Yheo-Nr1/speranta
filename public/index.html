@@ -305,18 +305,10 @@
                 <span>📋</span>
                 <span>Raport ANSA</span>
               </button>
-              <button type="button" data-tab="admin" onclick="switchTab('admin')"
-                class="tab-btn admin-only flex w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-left text-sm font-medium text-slate-300 hover:bg-white/[.04]">
-                <span>🛡️</span>
-                <span>Admin &amp; Roluri</span>
-              </button>
             </nav>
           </div>
 
-          <div class="space-y-3 border-t border-white/[.07] pt-4">
-            <button type="button" class="enable-push-btn figma-btn-secondary w-full justify-start text-xs">
-              🔔 Activează notificările
-            </button>
+          <div class="border-t border-white/[.07] pt-4">
             <div class="flex items-center gap-3 rounded-2xl bg-[#111929] p-3">
               <div id="sidebar-user-initials"
                 class="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-orange-500/20 text-xs font-bold text-orange-300">
@@ -326,11 +318,6 @@
                 <p id="sidebar-user-name" class="truncate text-xs font-semibold text-white">Utilizator</p>
                 <p id="sidebar-user-role" class="truncate text-[11px] text-slate-400">Activ</p>
               </div>
-            </div>
-            <div class="flex items-center gap-2">
-              <button id="logout-btn" type="button" class="figma-btn-secondary text-xs text-red-300 hover:border-red-500/30">
-                Ieșire
-              </button>
             </div>
           </div>
         </aside>
@@ -350,11 +337,11 @@
                   </span>
                 </div>
 
-                <div class="flex shrink-0 items-center gap-2 lg:hidden">
-                  <button type="button" data-mobile-more-trigger="true" aria-expanded="false" aria-controls="mobile-more-sheet" onclick="toggleMobileMoreMenu()" aria-label="Meniu suplimentar"
+                <div class="flex shrink-0 items-center gap-2">
+                  <button type="button" data-mobile-more-trigger="true" aria-expanded="false" aria-controls="mobile-more-sheet" onclick="toggleMobileMoreMenu()" aria-label="Setări"
                     class="flex h-9 items-center gap-1.5 rounded-xl border border-white/10 bg-[#131c2e] px-2.5 text-xs font-semibold text-slate-200 active:scale-95">
-                    <span id="user-initials" class="text-orange-300">AD</span>
-                    <span class="text-slate-400">☰</span>
+                  <span id="user-initials" class="text-orange-300">AD</span>
+                  <span class="text-slate-400">☰</span>
                   </button>
                 </div>
               </div>
@@ -370,83 +357,15 @@
                   </p>
                 </div>
 
-                <button id="quick-add-invoice-btn" type="button" onclick="switchTab('factura')"
-                  class="admin-only figma-btn-primary shrink-0 px-3.5 text-xs sm:text-sm">
-                  + Factură
-                </button>
               </div>
             </div>
           </header>
 
           <main class="mx-auto w-full max-w-6xl flex-1 space-y-5 px-4 pt-5 sm:px-7">
-            <section id="push-opt-in-card" aria-labelledby="push-opt-in-title" class="hidden figma-panel flex flex-col gap-4 border border-orange-400/25 bg-orange-500/[.06] p-4 sm:flex-row sm:items-center sm:justify-between sm:p-5">
-              <div class="flex items-start gap-3">
-                <span class="mt-0.5 text-xl" aria-hidden="true">🔔</span>
-                <div>
-                  <h2 id="push-opt-in-title" class="text-sm font-bold text-white">Primește notificări</h2>
-                  <p id="push-opt-in-copy" class="mt-1 text-xs leading-5 text-slate-300">Activează notificările ca să vezi când lista de cumpărături este actualizată.</p>
-                </div>
-              </div>
-              <button type="button" class="enable-push-btn figma-btn-primary shrink-0 px-4 text-sm">
-                Activează notificările
-              </button>
-            </section>
             <!-- TAB 1: CĂMARĂ FIFO -->
             <section id="tab-camara" class="tab-content admin-only space-y-5">
-              <div id="pantry-stats-grid" class="grid grid-cols-2 gap-3 xl:grid-cols-4">
-                <div class="figma-panel p-4 sm:p-5">
-                  <p class="text-[11px] font-medium text-slate-400 sm:text-xs">Loturi active</p>
-                  <p id="stat-lots-count" class="mt-1.5 text-2xl font-extrabold text-white sm:text-3xl">0</p>
-                </div>
-                <div class="figma-panel p-4 sm:p-5">
-                  <p class="text-[11px] font-medium text-slate-400 sm:text-xs">Loturi mai vechi de 5 zile</p>
-                  <p id="stat-fifo-count" class="mt-1.5 text-2xl font-extrabold text-orange-400 sm:text-3xl">00</p>
-                </div>
-                <div class="figma-panel p-4 sm:p-5">
-                  <p class="text-[11px] font-medium text-slate-400 sm:text-xs">Produse unice</p>
-                  <p id="stat-products-count" class="mt-1.5 text-2xl font-extrabold text-emerald-300 sm:text-3xl">0</p>
-                </div>
-                <div class="figma-panel p-4 sm:p-5">
-                  <p class="text-[11px] font-medium text-slate-400 sm:text-xs">De cumpărat</p>
-                  <p id="stat-shopping-count" class="mt-1.5 text-2xl font-extrabold text-sky-300 sm:text-3xl">0</p>
-                </div>
-              </div>
-
-              <div id="urgent-fifo-banner"
-                class="hidden items-center justify-between gap-3 rounded-2xl border border-orange-500/35 bg-orange-500/10 px-4 py-3">
-                <div class="flex min-w-0 items-center gap-2.5">
-                  <span class="shrink-0 text-base">⚠️</span>
-                  <span id="urgent-fifo-text" class="text-xs font-semibold text-orange-200 sm:text-sm">0 loturi mai vechi de 5 zile · folosește-le în ordinea FIFO</span>
-                </div>
-                <button type="button" onclick="focusFirstUrgentLot()" class="shrink-0 text-xs font-semibold text-orange-300 underline hover:text-orange-200">
-                  Vezi →
-                </button>
-              </div>
-
-              <div id="pantry-dashboard-summary" class="grid gap-4 lg:grid-cols-12">
-                <div class="figma-panel flex flex-col justify-between p-5 lg:col-span-5">
-                  <div>
-                    <p class="text-[11px] font-semibold tracking-wider text-orange-400 uppercase">Meniul zilei · 40 porții</p>
-                    <h2 id="dashboard-meal-name" class="mt-1.5 text-lg font-bold leading-snug text-white sm:text-xl">Se încarcă meniul…</h2>
-                    <p id="dashboard-meal-date" class="mt-1 text-xs text-slate-400"></p>
-                  </div>
-                  <div class="mt-4 grid grid-cols-2 gap-2.5 sm:flex sm:flex-wrap">
-                    <button type="button" onclick="switchTab('meniu')" class="figma-btn-secondary text-xs">
-                      Meniu 10 zile
-                    </button>
-                    <button type="button" onclick="switchTab('utilizat')" class="figma-btn-primary text-xs">
-                      Consumă FIFO
-                    </button>
-                  </div>
-                </div>
-
-                <div class="figma-panel p-5 lg:col-span-7">
-                  <div class="mb-3.5 flex items-center justify-between">
-                    <h2 class="text-sm font-bold text-white">Distribuție pe categorii</h2>
-                    <span id="pantry-total-badge" class="rounded-lg bg-slate-800 px-2.5 py-1 text-xs text-slate-300">0 loturi</span>
-                  </div>
-                  <div id="category-stock-summary" class="grid gap-3 sm:grid-cols-2"></div>
-                </div>
+              <div class="figma-panel px-4 py-3 sm:px-5">
+                <p id="pantry-current-count" class="text-sm font-semibold text-white">0 produse în stoc</p>
               </div>
 
               <div id="pantry-controls" class="figma-panel space-y-3.5 p-4 sm:p-5">
@@ -557,37 +476,14 @@
                   </button>
                 </div>
 
-                <p id="use-selected-meta" class="rounded-xl bg-[#0d1625] p-3.5 text-xs leading-5 text-slate-300"></p>
                 <input id="use-product-key" type="hidden" />
 
-                <div class="grid gap-4 sm:grid-cols-2">
-                  <div>
+                <div>
                     <label id="use-qty-label" for="use-qty-input" class="mb-1.5 block text-xs font-medium text-slate-300">
                       Cantitate *
                     </label>
                     <input id="use-qty-input" type="number" step="any" min="0.001" required
                       class="figma-input w-full text-sm" />
-                  </div>
-                  <div>
-                    <label for="use-reason-input" class="mb-1.5 block text-xs font-medium text-slate-300">
-                      Motiv / Masă
-                    </label>
-                    <input id="use-reason-input" type="text" value="Consum bucătărie"
-                      class="figma-input w-full text-sm" />
-                  </div>
-                  <div>
-                    <label for="use-responsible-input" class="mb-1.5 block text-xs font-medium text-slate-300">
-                      Responsabil
-                    </label>
-                    <input id="use-responsible-input" type="text" class="figma-input w-full text-sm" />
-                  </div>
-                  <div>
-                    <label for="use-notes-input" class="mb-1.5 block text-xs font-medium text-slate-300">
-                      Observații opționale
-                    </label>
-                    <input id="use-notes-input" type="text" placeholder="Ex.: Meniu ziua 3"
-                      class="figma-input w-full text-sm" />
-                  </div>
                 </div>
 
                 <div class="flex flex-col-reverse gap-2.5 pt-2 sm:flex-row sm:justify-end">
@@ -595,7 +491,7 @@
                     Anulează
                   </button>
                   <button id="save-usage-btn" type="submit" class="figma-btn-primary w-full text-sm sm:w-auto">
-                    Salvează consumul FIFO
+                    Salvează consumul
                   </button>
                 </div>
               </form>
@@ -735,45 +631,23 @@
               <div class="figma-panel space-y-4 p-4 sm:p-5">
                 <div class="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
                   <div>
-                    <h2 class="text-base font-bold text-white">Ciclu meniu 10 zile · 40 porții</h2>
+                    <h2 class="text-base font-bold text-white">Meniu școlar · 10 zile</h2>
                     <p id="cycle-status-text" class="mt-1 text-xs leading-5 text-slate-400"></p>
                   </div>
                   <button type="button" onclick="genereazaNextWeekDinMeniu10Zile()" class="figma-btn-primary w-full text-xs sm:w-auto sm:text-sm">
-                    🛒 Cumpărături Next Week
+                    🛒 Lista săptămânii următoare
                   </button>
-                </div>
-
-                <div class="grid gap-3 sm:grid-cols-2">
-                  <div>
-                    <label for="menu-ref-date" class="mb-1 block text-xs text-slate-400">Data de referință</label>
-                    <input id="menu-ref-date" type="date" onchange="saveMenuReferenceSettings()" class="figma-input w-full text-sm" />
-                  </div>
-                  <div>
-                    <label for="menu-ref-day" class="mb-1 block text-xs text-slate-400">Ziua din ciclu (1–10)</label>
-                    <select id="menu-ref-day" onchange="saveMenuReferenceSettings()" class="figma-input w-full text-sm">
-                      <option value="1">Ziua 1</option>
-                      <option value="2">Ziua 2</option>
-                      <option value="3">Ziua 3</option>
-                      <option value="4">Ziua 4</option>
-                      <option value="5">Ziua 5</option>
-                      <option value="6">Ziua 6</option>
-                      <option value="7">Ziua 7</option>
-                      <option value="8">Ziua 8</option>
-                      <option value="9">Ziua 9</option>
-                      <option value="10">Ziua 10</option>
-                    </select>
-                  </div>
                 </div>
 
                 <div class="grid grid-cols-2 gap-2.5">
                   <button id="week-btn-0" type="button" onclick="selectMenuWeek(0)"
                     class="min-h-20 rounded-2xl border border-orange-500/50 bg-orange-500/10 p-3 text-left">
-                    <span id="week-title-0" class="block text-sm font-semibold text-orange-300">Săptămâna curentă</span>
+                    <span id="week-title-0" class="block text-sm font-semibold text-orange-300">Săptămâna în curs</span>
                     <span id="week-dates-0" class="mt-1 block text-xs text-slate-400"></span>
                   </button>
                   <button id="week-btn-1" type="button" onclick="selectMenuWeek(1)"
                     class="min-h-20 rounded-2xl border border-slate-700 bg-[#101a2a] p-3 text-left">
-                    <span id="week-title-1" class="block text-sm font-semibold text-slate-100">Next Week</span>
+                    <span id="week-title-1" class="block text-sm font-semibold text-slate-100">Săptămâna următoare</span>
                     <span id="week-dates-1" class="mt-1 block text-xs text-slate-400"></span>
                   </button>
                 </div>
@@ -787,63 +661,20 @@
                     <p id="day-card-kicker" class="text-[11px] font-semibold tracking-wider text-orange-400 uppercase"></p>
                     <div class="flex shrink-0 items-center gap-2">
                       <span id="day-ingredients-count" class="rounded-lg bg-slate-800 px-2.5 py-1 text-[11px] text-slate-300"></span>
-                      <button id="toggle-edit-day-btn" type="button" onclick="toggleEditSelectedMenuDay()"
-                        class="figma-btn-secondary min-h-9 px-3 text-xs">
-                        Editează
-                      </button>
                     </div>
                   </div>
                   <p id="day-card-date" class="text-xs text-slate-400"></p>
-                  <h3 id="day-meal-title" class="text-lg font-bold leading-snug text-white sm:text-xl"></h3>
+                  <h3 id="day-meal-title" class="whitespace-pre-line text-lg font-bold leading-snug text-white sm:text-xl"></h3>
                 </div>
 
                 <div id="day-view-mode">
                   <ul id="day-ingredients-list" class="divide-y divide-slate-700/70"></ul>
                 </div>
 
-                <form id="day-edit-form" class="hidden space-y-3">
-                  <div>
-                    <label for="edit-day-meal" class="mb-1 block text-xs text-slate-300">Preparat</label>
-                    <input id="edit-day-meal" type="text" required class="figma-input w-full text-sm" />
-                  </div>
-                  <div>
-                    <label for="edit-day-ingredients" class="mb-1 block text-xs text-slate-300">
-                      Ingrediente (unul pe linie, format: <code>Produs — 4.4 kg</code>)
-                    </label>
-                    <textarea id="edit-day-ingredients" rows="6" required class="figma-input w-full text-sm"></textarea>
-                  </div>
-                  <div class="flex justify-end gap-2">
-                    <button type="button" onclick="toggleEditSelectedMenuDay()" class="figma-btn-secondary text-xs">
-                      Anulează
-                    </button>
-                    <button type="submit" class="figma-btn-primary text-xs">
-                      Salvează ziua
-                    </button>
-                  </div>
-                </form>
+
               </div>
 
-              <div class="figma-panel space-y-3 p-4 sm:p-5">
-                <div class="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
-                  <div>
-                    <h2 class="text-sm font-semibold text-white">Importă meniul din Excel (.xlsx / .csv)</h2>
-                    <p class="mt-1 text-xs leading-5 text-slate-300">
-                      Coloane: <code>Ziua</code> (1–10), <code>Preparat</code>, <code>Ingredient</code>, <code>Cantitate</code>, <code>Unitate</code>.
-                    </p>
-                  </div>
-                  <label class="figma-btn-primary w-full cursor-pointer text-xs sm:w-auto">
-                    <span>📊 Încarcă Excel</span>
-                    <input
-                      id="menu-excel-input"
-                      type="file"
-                      accept=".xlsx,.xls,.csv"
-                      class="hidden"
-                      onchange="handleMenuExcelUpload(this)"
-                    />
-                  </label>
-                </div>
-              </div>
-            </section>
+              </section>
 
             <!-- TAB 6: RAPORT ANSA -->
             <section id="tab-ansa" class="tab-content admin-only hidden space-y-5">
@@ -909,49 +740,7 @@
               </div>
             </section>
 
-            <!-- TAB 7: ADMIN & ROLURI UTILIZATORI -->
-            <section id="tab-admin" class="tab-content admin-only hidden space-y-5">
-              <div class="figma-panel space-y-5 p-4 sm:p-5">
-                <div>
-                  <h2 class="text-base font-bold text-white">Control acces &amp; roluri utilizatori</h2>
-                  <p class="mt-1 text-xs leading-5 text-slate-400">
-                    Ca <strong>Admin</strong>, ai putere deplină și poți schimba în timp real rolul altor persoane (Admin = acces complet; Cumpărături = doar lista de cumpărături).
-                  </p>
-                </div>
 
-                <form onsubmit="addOrUpdateManagedUser(event)" class="grid gap-3 sm:grid-cols-12">
-                  <input id="new-managed-email" type="email" required placeholder="Email persoană (ex.: coleg@exemplu.ro)"
-                    class="figma-input text-sm sm:col-span-5" />
-                  <input id="new-managed-name" type="text" placeholder="Nume afișat"
-                    class="figma-input text-sm sm:col-span-3" />
-                  <select id="new-managed-role" class="figma-input text-sm sm:col-span-2">
-                    <option value="cumparaturi">Cumpărături</option>
-                    <option value="admin">Admin</option>
-                  </select>
-                  <button type="submit" class="figma-btn-primary text-sm sm:col-span-2">
-                    Salvează
-                  </button>
-                </form>
-
-                <div class="overflow-x-auto rounded-2xl border border-slate-700">
-                  <table class="min-w-[540px] w-full text-left text-xs sm:text-sm">
-                    <thead class="border-b border-slate-700 bg-[#0d1625] text-[11px] uppercase text-slate-400">
-                      <tr>
-                        <th class="p-3.5">Nume</th>
-                        <th class="p-3.5">Email / ID</th>
-                        <th class="p-3.5">Putere curentă</th>
-                        <th class="p-3.5 text-right">Schimbă rolul</th>
-                      </tr>
-                    </thead>
-                    <tbody id="admin-users-tbody" class="divide-y divide-slate-800">
-                      <tr>
-                        <td colspan="4" class="py-8 text-center text-xs text-slate-400">Se încarcă utilizatorii…</td>
-                      </tr>
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-            </section>
           </main>
         </div>
       </div>
@@ -985,45 +774,34 @@
             <span class="text-base leading-none">📅</span>
             <span>Meniu</span>
           </button>
-          <button type="button" data-mobile-more-trigger="true" aria-expanded="false" aria-controls="mobile-more-sheet" onclick="toggleMobileMoreMenu()"
-            class="flex flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 text-[11px] font-medium text-slate-300">
-            <span class="text-base leading-none">•••</span>
-            <span>Mai mult</span>
+          <button type="button" data-tab="ansa" onclick="switchTab('ansa')"
+            class="tab-btn admin-only flex flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 text-[11px] font-medium text-slate-300">
+            <span class="text-base leading-none">📋</span>
+            <span>Raport</span>
           </button>
         </div>
       </nav>
     </div>
 
-    <!-- PANOU MOBIL „MAI MULT” -->
+    <!-- SETĂRI CONT -->
     <div id="mobile-more-sheet" role="presentation" aria-hidden="true" onclick="if(event.target===this)toggleMobileMoreMenu(false)"
-      class="fixed inset-0 z-50 hidden items-end bg-black/70 backdrop-blur-xs lg:hidden">
+      class="fixed inset-0 z-50 hidden items-end bg-black/70 backdrop-blur-xs">
       <div role="dialog" aria-modal="true" aria-labelledby="mobile-more-title" class="safe-bottom w-full rounded-t-3xl border-t border-white/10 bg-[#0f1726] p-5 text-white shadow-2xl">
         <div class="mx-auto mb-4 h-1.5 w-12 rounded-full bg-slate-700"></div>
         <div class="mb-3 flex items-center justify-between">
-          <p id="mobile-more-title" class="text-sm font-bold text-white">Opțiuni &amp; Rapoarte</p>
+          <p id="mobile-more-title" class="text-sm font-bold text-white">Setări</p>
           <button type="button" onclick="toggleMobileMoreMenu(false)" class="text-xs text-slate-400 hover:text-white">
             Închide
           </button>
         </div>
-        <div class="grid grid-cols-2 gap-2.5">
-          <button type="button" class="enable-push-btn figma-btn-secondary justify-start px-4 text-xs">
-            <span>🔔</span>
-            <span>Activează notificările</span>
+        <div class="space-y-3">
+          <p id="push-opt-in-copy" class="text-xs leading-5 text-slate-300">Activează notificările pentru actualizările listei.</p>
+          <button type="button" class="enable-push-btn figma-btn-primary w-full justify-center text-sm">
+            🔔 Activează notificările
           </button>
-          <button type="button" data-tab="ansa" onclick="switchTab('ansa'); toggleMobileMoreMenu(false);"
-            class="tab-btn admin-only figma-btn-secondary justify-start px-4 text-xs">
-            <span>📋</span>
-            <span>Raport ANSA</span>
-          </button>
-          <button type="button" data-tab="admin" onclick="switchTab('admin'); toggleMobileMoreMenu(false);"
-            class="tab-btn admin-only figma-btn-secondary justify-start px-4 text-xs">
-            <span>🛡️</span>
-            <span>Admin &amp; Roluri</span>
-          </button>
-          <button type="button" onclick="document.getElementById('logout-btn')?.click(); toggleMobileMoreMenu(false);"
-            class="figma-btn-secondary justify-start px-4 text-xs text-red-300">
-            <span>🚪</span>
-            <span>Ieșire din cont</span>
+          <button id="logout-btn" type="button" onclick="toggleMobileMoreMenu(false)"
+            class="figma-btn-secondary w-full justify-center text-sm text-red-300">
+            Ieșire din cont
           </button>
         </div>
       </div>
