@@ -470,12 +470,13 @@ async function registerDeviceTokenForId(role, { askPermission = false } = {}) {
     if (!auth.currentUser) return false;
 
     if (IS_NATIVE_APP) {
-      if (!await ensureNativePushListeners()) return false;
+      if (!NATIVE_PUSH) return false;
       let permission = await NATIVE_PUSH.checkPermissions();
       if (permission.receive !== "granted" && askPermission) {
         permission = await NATIVE_PUSH.requestPermissions();
       }
       if (permission.receive !== "granted") return false;
+      if (!await ensureNativePushListeners()) return false;
 
       const tokenSaved = new Promise((resolve) => {
         nativeRegistrationResolve = resolve;
@@ -545,9 +546,23 @@ window.enablePushNotifications = async () => {
   }
 
   if (IS_NATIVE_APP) {
+    if (!NATIVE_PUSH) {
+      console.error("Native push plugin is not available in this app build.");
+      return window.showNotice("Componenta de notificări lipsește din această versiune. Instalează ultima actualizare a aplicației și încearcă din nou.", "error");
+    }
     const registered = await registerDeviceTokenForId(isAdmin ? "manager" : "cumparator", { askPermission: true });
-    if (registered) window.showNotice("Notificările sunt activate pe acest dispozitiv.", "success");
-    else window.showNotice("Nu s-a putut activa notificarea. Verifică permisiunea din setările telefonului și încearcă din nou.", "error");
+    if (registered) {
+      window.showNotice("Notificările sunt activate pe acest dispozitiv.", "success");
+    } else {
+      let permission = "unknown";
+      try { permission = (await NATIVE_PUSH.checkPermissions())?.receive || permission; } catch (err) { console.warn("Starea permisiunii push nu poate fi citită:", err); }
+      const message = permission === "denied"
+        ? "Permisiunea este blocată. Activează notificările pentru Depozit Speranța din setările telefonului."
+        : permission === "prompt"
+          ? "Android nu a acordat permisiunea. Apasă din nou butonul; dacă nu apare fereastra, repornește aplicația și încearcă iar."
+          : "Nu s-a putut înregistra telefonul pentru notificări. Verifică conexiunea și încearcă din nou.";
+      window.showNotice(message, "error");
+    }
     await updatePushOptInCard();
     return;
   }
