@@ -239,6 +239,15 @@ function inferredFoodUnit(name, existingUnit = "kg") {
   return existingUnit || "kg";
 }
 
+function normalizePantryUnit(name, rawUnit) {
+  const unitKey = normalizeFoodKey(rawUnit || "").replace(/[^a-z]/g, "");
+  if (["buc", "bucata", "bucati", "bu", "pc", "pcs", "unit", "units"].includes(unitKey)) return "buc";
+  if (["l", "lt", "litru", "litri"].includes(unitKey)) return "L";
+  if (["kg", "kgs", "kilogram", "kilograme"].includes(unitKey)) return "kg";
+  const inferred = inferredFoodUnit(name, rawUnit || "kg");
+  return inferred === "buc" ? "buc" : inferred || "kg";
+}
+
 function getFriendlyFirebaseError(err, fallback = "A apărut o eroare neașteptată.") {
   const code = err?.code || "";
   if (code === "auth/invalid-credential" || code === "auth/wrong-password" || code === "auth/user-not-found") {
@@ -1384,8 +1393,8 @@ function getGroupedPantryProducts(itemsList) {
     const rem = Number(item.cantitate_ramasa || 0);
     if (rem <= 0) continue;
 
-    const unit = item.unitate || "kg";
     const canonicalName = canonicalFoodName(item.nume);
+    const unit = normalizePantryUnit(canonicalName, item.unitate);
     const key = `${normalizeFoodKey(canonicalName)}|${unit}`;
     const entryDate = getEntryDate(item);
     const zile = Math.max(0, Math.floor((Date.now() - entryDate.getTime()) / 86400000));
@@ -1638,6 +1647,7 @@ window.selectUsageProductByKey = (encodedOrRawKey) => {
     qtyInput.value = "";
     qtyInput.max = String(grouped.amount);
     qtyInput.step = grouped.unit === "buc" ? "1" : "0.001";
+    qtyInput.min = grouped.unit === "buc" ? "1" : "0.001";
   }
 
   window.setUsageStep("quantity");
@@ -1692,7 +1702,10 @@ document.getElementById("usage-step-quantity")?.addEventListener("submit", async
         const deducted = Math.min(lotAvailable, remainingToDeduct);
         const remaining = Number(Math.max(0, lotAvailable - deducted).toFixed(3));
         remainingToDeduct = Number((remainingToDeduct - deducted).toFixed(3));
-        transaction.update(lotRefs[index], { cantitate_ramasa: remaining });
+        transaction.update(lotRefs[index], {
+          cantitate_ramasa: remaining,
+          unitate: normalizePantryUnit(grouped.name, lotData.unitate)
+        });
         if (lotData.nr_factura && !affectedInvoices.includes(lotData.nr_factura)) affectedInvoices.push(lotData.nr_factura);
       });
 
@@ -2636,6 +2649,36 @@ window.saveMenuReferenceSettings = async () => {
   }
 };
 
+window.resetMenuToOriginal = async () => {
+  if (!isAdmin) return;
+  if (!window.confirm("Restaurezi meniul oficial inițial din Excel pentru toate cele 10 zile? Modificările făcute manual vor fi înlocuite.")) return;
+
+  const resetBtn = document.getElementById("menu-reset-btn");
+  if (resetBtn) resetBtn.disabled = true;
+  const originalMenu = {
+    sourceVersion: MENU_SOURCE_VERSION,
+    refDate: MENU_CYCLE_START,
+    refDay: 6,
+    days: cloneDefaultMenuDays(),
+    updatedAt: Timestamp.now()
+  };
+
+  try {
+    await setDoc(doc(db, "setari_aplicatie", "meniu_10_zile"), originalMenu, { merge: true });
+    menu10DaysConfig = originalMenu;
+    selectedMenuWeek = 0;
+    selectedMenuDayOffset = 0;
+    isEditingMenuDay = false;
+    updateKnownProductsDatalist();
+    window.renderMenu10Days();
+    window.showNotice("Meniul oficial inițial a fost restaurat. Regenerează lista Metro ca să folosească meniul restaurat.", "success");
+  } catch (err) {
+    window.showNotice(getFriendlyFirebaseError(err, "Meniul inițial nu a putut fi restaurat."), "error");
+  } finally {
+    if (resetBtn) resetBtn.disabled = false;
+  }
+};
+
 window.selectMenuWeek = (weekIdx) => {
   selectedMenuWeek = weekIdx;
   isEditingMenuDay = false;
@@ -2905,7 +2948,7 @@ window.genereazaNextWeekDinMeniu10Zile = async () => {
     const currentLots = pantrySnapshot.docs.map((entry) => entry.data());
     const allItems = shoppingSnapshot.docs.map((entry) => ({ id: entry.id, ...entry.data() }));
     const stockFor = (name, unit) => currentLots
-      .filter((lot) => canonicalFoodKey(lot.nume) === canonicalFoodKey(name) && (lot.unitate || "kg") === unit)
+      .filter((lot) => canonicalFoodKey(lot.nume) === canonicalFoodKey(name) && normalizePantryUnit(lot.nume, lot.unitate) === unit)
       .reduce((total, lot) => total + Number(lot.cantitate_ramasa || 0), 0);
 
     for (const plannedDay of plannedDays) {

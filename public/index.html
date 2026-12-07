@@ -634,9 +634,14 @@
                     <h2 class="text-base font-bold text-white">Meniu școlar · 10 zile</h2>
                     <p id="cycle-status-text" class="mt-1 text-xs leading-5 text-slate-400"></p>
                   </div>
-                  <button id="menu-generate-list-btn" type="button" onclick="genereazaNextWeekDinMeniu10Zile()" class="figma-btn-primary w-full text-xs sm:w-auto sm:text-sm">
-                    🛒 Actualizează lista pentru zilele alese
-                  </button>
+                  <div class="grid gap-2 sm:flex sm:items-center">
+                    <button id="menu-reset-btn" type="button" onclick="resetMenuToOriginal()" class="figma-btn-secondary w-full text-xs sm:w-auto sm:text-sm">
+                      ↺ Restaurează meniul inițial
+                    </button>
+                    <button id="menu-generate-list-btn" type="button" onclick="genereazaNextWeekDinMeniu10Zile()" class="figma-btn-primary w-full text-xs sm:w-auto sm:text-sm">
+                      🛒 Actualizează lista pentru zilele alese
+                    </button>
+                  </div>
                 </div>
 
                 <div class="grid grid-cols-2 gap-2.5">
