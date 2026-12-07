@@ -27,7 +27,6 @@ import {
 import {
   parseMetroInvoiceText,
   mergeDuplicateInvoiceItems,
-  mergeOcrPasses,
   isLikelyInvoiceProductName
 } from "./invoice-parser.js";
 
@@ -1794,10 +1793,54 @@ function normalizeInvoiceDate(value) {
   return match ? `${match[3]}-${match[2].padStart(2, "0")}-${match[1].padStart(2, "0")}` : "";
 }
 
+async function prepareInvoiceForVision(file) {
+  const maxBytes = 5 * 1024 * 1024;
+  if (!file || file.size <= maxBytes) return file;
+
+  return new Promise((resolve) => {
+    const objectUrl = URL.createObjectURL(file);
+    const img = new Image();
+    const cleanup = () => URL.revokeObjectURL(objectUrl);
+    img.onload = () => {
+      try {
+        const width = img.naturalWidth || img.width;
+        const height = img.naturalHeight || img.height;
+        const scale = Math.min(1, 2400 / Math.max(width, height));
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.max(1, Math.round(width * scale));
+        canvas.height = Math.max(1, Math.round(height * scale));
+        const context = canvas.getContext("2d");
+        if (!context) {
+          cleanup();
+          return resolve(file);
+        }
+        context.fillStyle = "#ffffff";
+        context.fillRect(0, 0, canvas.width, canvas.height);
+        context.drawImage(img, 0, 0, canvas.width, canvas.height);
+        canvas.toBlob((blob) => {
+          canvas.width = 0;
+          canvas.height = 0;
+          cleanup();
+          resolve(blob && blob.size < file.size ? blob : file);
+        }, "image/jpeg", 0.9);
+      } catch {
+        cleanup();
+        resolve(file);
+      }
+    };
+    img.onerror = () => {
+      cleanup();
+      resolve(file);
+    };
+    img.src = objectUrl;
+  });
+}
+
 async function scanInvoiceWithMultimodalApi(file, setProgress) {
   setProgress("Analiză multimodală factură...", 30);
   if (!auth.currentUser) throw new Error("Intră în cont înainte să scanezi o factură.");
-  const base64Data = await fileToBase64(file);
+  const visionFile = await prepareInvoiceForVision(file);
+  const base64Data = await fileToBase64(visionFile);
   const idToken = await auth.currentUser.getIdToken();
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 30000);
@@ -1811,7 +1854,7 @@ async function scanInvoiceWithMultimodalApi(file, setProgress) {
       },
       body: JSON.stringify({
         imageBase64: base64Data,
-        mimeType: file.type || "image/jpeg"
+        mimeType: visionFile.type || file.type || "image/jpeg"
       }),
       signal: controller.signal
     });
@@ -1865,6 +1908,175 @@ async function getSharedOcrWorker(onProgress) {
     sharedOcrWorker = null;
     return null;
   }
+}
+
+function groupTesseractWordsIntoRows(tsv) {
+  const words = [];
+  for (const rawLine of String(tsv || "").split(/\r?\n/)) {
+    const columns = rawLine.split("\t");
+    if (columns.length < 12 || Number(columns[0]) !== 5) continue;
+    const text = columns.slice(11).join(" ").trim();
+    const left = Number(columns[6]);
+    const top = Number(columns[7]);
+    const width = Number(columns[8]);
+    const height = Number(columns[9]);
+    const confidence = Number(columns[10]);
+    if (!text || ![left, top, width, height].every(Number.isFinite)) continue;
+    words.push({ text, left, top, width, height, confidence: Number.isFinite(confidence) ? confidence : 0 });
+  }
+
+  words.sort((a, b) => (a.top + a.height / 2) - (b.top + b.height / 2) || a.left - b.left);
+  const rows = [];
+  for (const word of words) {
+    const centerY = word.top + word.height / 2;
+    let bestRow = null;
+    let bestDistance = Infinity;
+    for (const row of rows) {
+      const distance = Math.abs(row.centerY - centerY);
+      const tolerance = Math.max(7, Math.min(row.height, word.height) * 0.6);
+      if (distance <= tolerance && distance < bestDistance) {
+        bestRow = row;
+        bestDistance = distance;
+      }
+    }
+    if (!bestRow) {
+      rows.push({ centerY, height: word.height, words: [word] });
+    } else {
+      bestRow.words.push(word);
+      const count = bestRow.words.length;
+      bestRow.centerY += (centerY - bestRow.centerY) / count;
+      bestRow.height = Math.max(bestRow.height, word.height);
+    }
+  }
+
+  return rows.sort((a, b) => a.centerY - b.centerY).map((row) => {
+    const orderedWords = row.words.sort((a, b) => a.left - b.left);
+    const charCount = orderedWords.reduce((sum, word) => sum + Math.max(1, word.text.length), 0);
+    const confidence = charCount
+      ? orderedWords.reduce((sum, word) => sum + word.confidence * Math.max(1, word.text.length), 0) / charCount
+      : null;
+    return {
+      text: orderedWords.map((word) => word.text).join(" ").replace(/\s+/g, " ").trim(),
+      confidence: Number.isFinite(confidence) ? Math.round(confidence) : null
+    };
+  }).filter((row) => row.text);
+}
+
+function parseTesseractInvoiceResult(data) {
+  const rows = groupTesseractWordsIntoRows(data?.tsv);
+  const rowCandidates = rows.flatMap((row) => parseMetroInvoiceText(row.text).map((item) => ({
+    ...item,
+    ocrConfidence: row.confidence,
+    ocrEvidence: row.text
+  })));
+
+  const wholeTextCandidates = parseMetroInvoiceText(data?.text || "");
+  const rowKeys = new Set(rowCandidates.map((item) => invoiceItemKey(item)));
+  const extraTextCandidates = wholeTextCandidates
+    .filter((item) => !rowKeys.has(invoiceItemKey(item)))
+    .map((item) => ({ ...item, ocrConfidence: null, ocrEvidence: "" }));
+  return [...rowCandidates, ...extraTextCandidates];
+}
+
+function invoiceItemKey(item) {
+  const name = canonicalFoodName(item?.nume || item?.name || "");
+  const unit = inferredFoodUnit(name, item?.unitate || item?.unit || "kg");
+  return `${canonicalFoodKey(name)}|${unit}`;
+}
+
+function invoiceProductNameKey(item) {
+  return canonicalFoodKey(item?.nume || item?.name || "");
+}
+
+function reconcileInvoiceCandidates(aiItems, ocrItems) {
+  const normalizedAi = normalizeInvoiceProducts(aiItems || []);
+  const normalizedOcr = normalizeInvoiceProducts(ocrItems || []);
+  const ocrConfidence = new Map();
+  for (const item of ocrItems || []) {
+    if (item?.ocrConfidence == null) continue;
+    const confidence = Number(item?.ocrConfidence);
+    if (!Number.isFinite(confidence)) continue;
+    const key = invoiceProductNameKey(item);
+    const current = ocrConfidence.get(key) || [];
+    current.push(confidence);
+    ocrConfidence.set(key, current);
+  }
+
+  const confidenceFor = (item) => {
+    const values = ocrConfidence.get(invoiceProductNameKey(item)) || [];
+    return values.length ? Math.round(values.reduce((sum, value) => sum + value, 0) / values.length) : null;
+  };
+  const output = normalizedAi.map((item) => ({
+    ...item,
+    scanSource: "AI",
+    scanReview: "Citit de AI; verifică produsul și cantitatea înainte de salvare."
+  }));
+  for (const ocrItem of normalizedOcr) {
+    const key = invoiceItemKey(ocrItem);
+    const productNameKey = invoiceProductNameKey(ocrItem);
+    const match = output.find((item) => invoiceItemKey(item) === key)
+      || output.find((item) => invoiceProductNameKey(item) === productNameKey);
+    const confidence = confidenceFor(ocrItem);
+    if (!match) {
+      const review = confidence === null
+        ? "Citit doar de OCR; verifică produsul și cantitatea."
+        : confidence < 65
+          ? `Citit doar de OCR · încredere ${confidence}%; verifică produsul și cantitatea.`
+          : `Citit doar de OCR · încredere ${confidence}%; verifică rândul.`;
+      output.push({ ...ocrItem, scanSource: "OCR", ocrConfidence: confidence, scanReview: review });
+      continue;
+    }
+
+    match.scanSource = "AI + OCR";
+    match.ocrConfidence = confidence;
+    const aiQty = Number(match.cantitate || 0);
+    const ocrQty = Number(ocrItem.cantitate || 0);
+    if (match.unitate !== ocrItem.unitate) {
+      match.scanReview = `Unități diferite: AI ${aiQty} ${match.unitate}, OCR ${ocrQty} ${ocrItem.unitate}. Verifică unitatea pe factură.`;
+      continue;
+    }
+    const tolerance = Math.max(0.01, aiQty * 0.03);
+    if (Math.abs(aiQty - ocrQty) > tolerance) {
+      match.scanReview = `Cantități diferite: AI ${aiQty} ${match.unitate}, OCR ${ocrQty} ${ocrItem.unitate}. Verifică factura.`;
+    } else if (confidence !== null && confidence < 65) {
+      match.scanReview = `AI și OCR au citit aceeași cantitate, dar OCR are încredere mică (${confidence}%). Verifică rândul.`;
+    } else {
+      match.scanReview = confidence === null
+        ? "Produs găsit de AI și OCR. Verifică totuși cantitatea pe factură."
+        : `Produs găsit de AI și OCR · încredere OCR ${confidence}%.`;
+    }
+  }
+
+  return output;
+}
+
+async function runLocalInvoiceOcr(file, setProgress) {
+  const worker = await getSharedOcrWorker((progress) => {
+    setProgress("OCR local · citesc rândurile tabelului...", 25 + progress * 45);
+  });
+  const tableImage = await createMetroEnhancedImageDataUrl(file, true);
+
+  if (worker) {
+    const tableResult = await worker.recognize(tableImage, {}, { text: true, tsv: true });
+    let candidates = parseTesseractInvoiceResult(tableResult?.data);
+    if (candidates.length) return candidates;
+
+    setProgress("Tabelul nu s-a citit clar · încerc factura întreagă...", 70);
+    const fullImage = await createMetroEnhancedImageDataUrl(file, false);
+    const fullResult = await worker.recognize(fullImage, {}, { text: true, tsv: true });
+    detectMetroHeader(fullResult?.data?.text || "");
+    return parseTesseractInvoiceResult(fullResult?.data);
+  }
+
+  if (window.Tesseract && typeof window.Tesseract.recognize === "function") {
+    const result = await window.Tesseract.recognize(tableImage, "ron+eng");
+    return parseMetroInvoiceText(result?.data?.text || "").map((item) => ({
+      ...item,
+      ocrConfidence: result?.data?.confidence != null && Number.isFinite(Number(result.data.confidence)) ? Math.round(Number(result.data.confidence)) : null,
+      ocrEvidence: ""
+    }));
+  }
+  return [];
 }
 
 function createMetroEnhancedImageDataUrl(file, cropTableOnly = false) {
@@ -1956,54 +2168,33 @@ window.scanInvoiceImage = async (inputEl) => {
   };
 
   try {
-    setProgress("Analiză factură...", 10);
+    setProgress("Analizez factura cu AI și OCR local...", 12);
+    const [aiResult, ocrResult] = await Promise.allSettled([
+      scanInvoiceWithMultimodalApi(file, () => {}),
+      runLocalInvoiceOcr(file, setProgress)
+    ]);
+    const aiItems = aiResult.status === "fulfilled" && Array.isArray(aiResult.value) ? aiResult.value : [];
+    const ocrItems = ocrResult.status === "fulfilled" && Array.isArray(ocrResult.value) ? ocrResult.value : [];
 
-    const multimodalItems = await scanInvoiceWithMultimodalApi(file, setProgress);
-    if (Array.isArray(multimodalItems) && multimodalItems.length > 0) {
-      window.extractedInvoiceItems = normalizeInvoiceProducts(multimodalItems);
-      window.renderExtractedInvoiceItems();
-      window.showNotice(`Detectate ${window.extractedInvoiceItems.length} produse unice!`, "success");
-      return;
-    }
-
-    setProgress("OCR · Citire completă factură...", 25);
-    const fullEnhancedImg = await createMetroEnhancedImageDataUrl(file, false);
-    let textFull = "";
-    let textCrop = "";
-
-    const worker = await getSharedOcrWorker((p) => {
-      setProgress("OCR · Citire antet și rânduri...", 25 + p * 35);
-    });
-
-    if (worker) {
-      const res = await worker.recognize(fullEnhancedImg);
-      textFull = res?.data?.text || "";
-
-      setProgress("OCR · Verificare detaliată tabel produse...", 65);
-      const tableCropImg = await createMetroEnhancedImageDataUrl(file, true);
-      const resCrop = await worker.recognize(tableCropImg);
-      textCrop = resCrop?.data?.text || "";
-    } else if (window.Tesseract && typeof window.Tesseract.recognize === "function") {
-      const res = await window.Tesseract.recognize(fullEnhancedImg, "ron+eng");
-      textFull = res?.data?.text || "";
-    }
-
-    const parsedFull = parseInvoiceText(textFull);
-    const parsedCrop = textCrop ? parseInvoiceText(textCrop) : [];
-    const combined = normalizeInvoiceProducts(mergeOcrPasses(parsedFull, parsedCrop));
+    setProgress("Compar rândurile citite și cantitățile...", 88);
+    const combined = reconcileInvoiceCandidates(aiItems, ocrItems);
 
     if (combined.length > 0) {
       window.extractedInvoiceItems = combined;
       window.renderExtractedInvoiceItems();
-      setProgress(`Detectate ${combined.length} produse unice · verifică și confirmă`, 100);
-      window.showNotice(`S-au extras ${combined.length} produse unice din factură!`, "success");
+      const reviewCount = combined.filter((item) => item.scanReview && !item.scanReview.startsWith("Produs găsit de AI și OCR")).length;
+      setProgress(`AI și OCR au identificat ${combined.length} produse · verifică marcajele`, 100);
+      window.showNotice(
+        `AI și OCR au identificat ${combined.length} produse. ${reviewCount ? `${reviewCount} rânduri cer verificare atentă.` : "Verifică lista înainte de salvare."}`,
+        reviewCount ? "info" : "success"
+      );
     } else {
       if (!Array.isArray(window.extractedInvoiceItems) || !window.extractedInvoiceItems.length) {
         window.extractedInvoiceItems = [{ nume: "", cantitate: 1, unitate: "kg" }];
       }
       window.renderExtractedInvoiceItems();
-      setProgress("Completează sau ajustează produsele direct în listă", 100);
-      window.showNotice("Nu s-au putut citi clar rândurile. Poți introduce produsele mai jos.", "info");
+      setProgress("Nu am putut confirma rânduri de produse", 100);
+      window.showNotice("Nu am putut citi sigur produsele. Încearcă o fotografie dreaptă, luminoasă, cu tabelul și cantitățile vizibile, apoi verifică sau introdu produsele manual.", "info");
     }
   } catch {
     if (!Array.isArray(window.extractedInvoiceItems) || !window.extractedInvoiceItems.length) {
@@ -2051,6 +2242,18 @@ window.renderExtractedInvoiceItems = () => {
   listEl.innerHTML = "";
 
   items.forEach((item, idx) => {
+    const reviewTone = item.scanReview?.startsWith("Produs găsit de AI și OCR")
+      ? "text-emerald-300"
+      : item.scanReview
+        ? "text-amber-200"
+        : "text-slate-400";
+    const sourceLabel = item.scanSource === "AI + OCR"
+      ? "AI + OCR"
+      : item.scanSource === "OCR"
+        ? `OCR${item.ocrConfidence != null && Number.isFinite(Number(item.ocrConfidence)) ? ` · ${Math.round(Number(item.ocrConfidence))}%` : ""}`
+        : item.scanSource === "AI"
+          ? "AI"
+          : "Manual";
     listEl.innerHTML += `
       <div class="flex flex-wrap gap-2">
         <input type="text" list="known-products-datalist" value="${escapeHtml(item.nume)}" placeholder="Nume produs (ex.: Carne de pui)" oninput="updateInvItem(${idx}, 'nume', this.value)"
@@ -2063,6 +2266,7 @@ window.renderExtractedInvoiceItems = () => {
           <option value="buc" ${item.unitate === "buc" ? "selected" : ""}>buc</option>
         </select>
         <button type="button" onclick="removeInvItem(${idx})" class="figma-btn-secondary text-red-300">✕</button>
+        <p data-scan-review="${idx}" class="w-full px-1 text-xs ${reviewTone}"><span class="font-semibold">${escapeHtml(sourceLabel)}</span>${item.scanReview ? ` · ${escapeHtml(item.scanReview)}` : ""}</p>
       </div>
     `;
   });
@@ -2075,6 +2279,11 @@ window.updateInvItem = (idx, field, val) => {
     window.extractedInvoiceItems[idx][field] = Number.isNaN(num) ? 0 : num;
   } else {
     window.extractedInvoiceItems[idx][field] = val;
+  }
+  const reviewEl = document.querySelector(`[data-scan-review="${idx}"]`);
+  if (reviewEl) {
+    reviewEl.className = "w-full px-1 text-xs text-sky-300";
+    reviewEl.innerHTML = "Valoare modificată manual · verificată de manager.";
   }
 };
 

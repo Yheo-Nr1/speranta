@@ -41,7 +41,7 @@ self.addEventListener("notificationclick", (event) => {
   );
 });
 
-const CACHE_NAME = "depozit-speranta-v7";
+const CACHE_NAME = "depozit-speranta-v8";
 const STATIC_ASSETS = [
   "/",
   "/index.html",

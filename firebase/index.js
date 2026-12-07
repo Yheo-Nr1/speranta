@@ -43,10 +43,12 @@ const PROMPT_TEXT = `Read the item table on this supplier invoice image (often M
 Return only edible products that appear as actual purchased rows in the item table. The table has columns for product name, sold unit, quantity, and prices.
 Never return text from the seller or buyer address, bank/account details, invoice headings, barcode-only rows, column headings, unit/price labels, discounts, tax, totals, payment details, signatures, or stamps as products. In particular, phrases such as "Cash & Carry", "Chisinau", "Victoriabank", "Vanz. amb", "Pret unitar", "colet fara TVA", "TVA", and "Total" are not products.
 Rules:
-1. For each real item row, read the product name and the quantity from that same row. Ignore handwritten checkmarks and leading barcode numbers. Preserve unfamiliar food names when they are clearly product descriptions.
-2. If a row is not clearly a food product, omit it instead of guessing. Never use a price, barcode, row number, or package label as a product quantity.
-3. Return quantities in "kg", "L", or "buc": weighed KG rows use the exact weight; readable gram or milliliter package sizes may be converted to kg or L; eggs sold in packs use the pack count multiplied by the egg count only when that count is printed in the product name; BU, PA, and IM rows use the number of packages in "buc" unless the printed pack size gives a clear weight or volume.
-4. Keep repeated product rows separate in the response; the app will combine matching names and units. Never invent an item or quantity.`;
+1. Find the product table header first. Return rows only from the first product row below that header through the last product row above "Total cantitate" or the totals section.
+2. A returned product must have a food name and a sold-unit/quantity pair on the same printed row. If the row alignment is uncertain, omit it. Never turn address, bank, invoice-number, column-header, or total lines into products.
+3. Read the purchased amount immediately after its sold unit in that same row. For example, in "VARZA ALBA ... KG 2,828 4,53 ...", quantity is 2.828 kg; later numbers are prices and must be ignored. Never use a barcode, row number, package count before the unit, price, VAT, or total as quantity.
+4. Ignore handwritten checkmarks and leading barcodes. Preserve unfamiliar food names when they clearly belong to a valid product row; omit anything uncertain instead of guessing.
+5. Return quantities in "kg", "L", or "buc": weighed KG rows use the exact weight; readable gram or milliliter package sizes may be converted to kg or L; eggs sold in packs use the pack count multiplied by the egg count only when that count is printed in the product name; BU, PA, and IM rows use the number of packages in "buc" unless the printed pack size gives a clear weight or volume.
+6. Keep repeated product rows separate in the response; the app will combine matching names and units. Never invent an item or quantity.`;
 
 function isTransientBusyError(err) {
   const status = err?.status || err?.code || "";
