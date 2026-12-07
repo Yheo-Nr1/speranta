@@ -9,7 +9,7 @@ const ALLOWED_ORIGINS = new Set([
 ]);
 
 const FCM_SCOPE = "https://www.googleapis.com/auth/firebase.messaging";
-const FCM_CHANNEL_ID = "depozit-updates";
+const FCM_CHANNEL_ID = "depozit-updates-v2";
 const MAX_DEVICE_TOKENS = 45;
 
 let cachedAccessToken = "";
@@ -241,7 +241,7 @@ async function sendFcmMessage(projectId, accessToken, token, title, body, tab) {
         data: { title, body, tab },
         android: {
           priority: "HIGH",
-          notification: { channelId: FCM_CHANNEL_ID, sound: "default", color: "#f97316" }
+          notification: { channelId: FCM_CHANNEL_ID, sound: "speranta_chime", color: "#f97316" }
         },
         apns: { payload: { aps: { sound: "default" } } },
         webpush: {

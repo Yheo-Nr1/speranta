@@ -413,12 +413,12 @@ async function ensureNativePushListeners() {
 
   try {
     await NATIVE_PUSH.createChannel({
-      id: "depozit-updates",
+      id: "depozit-updates-v2",
       name: "Actualizări Depozit",
       description: "Actualizări despre lista de cumpărături",
       importance: 4,
       visibility: 0,
-      sound: "default",
+      sound: "speranta_chime.wav",
       vibration: true
     });
   } catch (err) {
