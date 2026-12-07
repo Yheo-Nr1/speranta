@@ -634,8 +634,8 @@
                     <h2 class="text-base font-bold text-white">Meniu școlar · 10 zile</h2>
                     <p id="cycle-status-text" class="mt-1 text-xs leading-5 text-slate-400"></p>
                   </div>
-                  <button type="button" onclick="genereazaNextWeekDinMeniu10Zile()" class="figma-btn-primary w-full text-xs sm:w-auto sm:text-sm">
-                    🛒 Lista săptămânii următoare
+                  <button id="menu-generate-list-btn" type="button" onclick="genereazaNextWeekDinMeniu10Zile()" class="figma-btn-primary w-full text-xs sm:w-auto sm:text-sm">
+                    🛒 Actualizează lista pentru zilele alese
                   </button>
                 </div>
 
@@ -653,6 +653,13 @@
                 </div>
 
                 <div id="menu-day-tabs" class="grid grid-cols-5 gap-1.5 rounded-2xl bg-[#0b1220] p-1.5"></div>
+                <div class="space-y-2">
+                  <div>
+                    <p class="text-sm font-semibold text-white">Zile pentru cumpărături</p>
+                    <p class="mt-1 text-xs text-slate-400">Alege zilele pentru care pregătești lista la Metro. Marți și miercuri sunt selectate inițial.</p>
+                  </div>
+                  <div id="shopping-menu-days" class="grid grid-cols-5 gap-1.5"></div>
+                </div>
               </div>
 
               <div class="figma-panel space-y-4 p-4 sm:p-5">
@@ -670,8 +677,32 @@
                 <div id="day-view-mode">
                   <ul id="day-ingredients-list" class="divide-y divide-slate-700/70"></ul>
                 </div>
-
-
+                <div class="admin-only space-y-3 border-t border-white/[.07] pt-4">
+                  <div class="grid gap-2 sm:grid-cols-[1fr_auto]">
+                    <div>
+                      <label for="menu-swap-target" class="mb-1.5 block text-xs text-slate-400">Mută meniul în altă zi</label>
+                      <select id="menu-swap-target" class="figma-input w-full text-sm">
+                        <option value="0">Luni</option><option value="1">Marți</option><option value="2">Miercuri</option><option value="3">Joi</option><option value="4">Vineri</option>
+                      </select>
+                    </div>
+                    <button type="button" onclick="swapSelectedMenuDay()" class="figma-btn-secondary self-end text-sm">Schimbă zilele</button>
+                  </div>
+                  <button id="toggle-edit-day-btn" type="button" onclick="toggleEditSelectedMenuDay()" class="figma-btn-secondary w-full text-sm">Editează ziua / adaugă preparat</button>
+                  <form id="day-edit-form" class="hidden space-y-3 rounded-2xl border border-white/10 bg-[#0b1220] p-3">
+                    <div>
+                      <div class="mb-1.5 flex items-center justify-between gap-2">
+                        <label for="edit-day-meal" class="block text-xs text-slate-400">Preparate (câte unul pe rând)</label>
+                        <button type="button" onclick="addMenuMealLine()" class="text-xs font-semibold text-orange-300">+ Preparat</button>
+                      </div>
+                      <textarea id="edit-day-meal" rows="3" class="figma-input w-full text-sm" placeholder="Supă cremă de pui&#10;Papanași cu smântână"></textarea>
+                    </div>
+                    <div>
+                      <label for="edit-day-ingredients" class="mb-1.5 block text-xs text-slate-400">Ingrediente totale pentru 40 de porții</label>
+                      <textarea id="edit-day-ingredients" rows="7" class="figma-input w-full text-sm" placeholder="Cartofi — 3 kg&#10;Ouă — 10 buc"></textarea>
+                    </div>
+                    <button type="submit" class="figma-btn-primary w-full text-sm">Salvează meniul zilei</button>
+                  </form>
+                </div>
               </div>
 
               </section>

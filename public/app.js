@@ -27,7 +27,8 @@ import {
 import {
   parseMetroInvoiceText,
   mergeDuplicateInvoiceItems,
-  mergeOcrPasses
+  mergeOcrPasses,
+  isLikelyInvoiceProductName
 } from "./invoice-parser.js";
 
 const IS_NATIVE_APP = Boolean(window.Capacitor?.isNativePlatform?.());
@@ -61,9 +62,11 @@ let currentUserName = "Utilizator";
 let allProvizii = [];
 let shoppingItems = [];
 let pantryCategory = "Toate produsele";
-let selectedMenuWeek = 1;
+let selectedMenuWeek = 0;
 let selectedMenuDayOffset = 0;
+let selectedShoppingMenuDays = new Set([1, 2]);
 let isEditingMenuDay = false;
+let isGeneratingMenuShoppingList = false;
 let unsubProvizii = null;
 let unsubShopping = null;
 let unsubUsageHistory = null;
@@ -87,7 +90,7 @@ function cloneDefaultMenuDays() {
 let menu10DaysConfig = {
   sourceVersion: MENU_SOURCE_VERSION,
   refDate: MENU_CYCLE_START,
-  refDay: 1,
+  refDay: 6,
   days: cloneDefaultMenuDays()
 };
 
@@ -138,6 +141,8 @@ const FOOD_NAME_ALIASES = new Map([
   ["cascaval", "Cașcaval"],
   ["branza vaca", "Brânză de vaci"],
   ["branza de vaca", "Brânză de vaci"],
+  ["pulpa porc f os degresata gst", "Carne de porc"],
+  ["pulpa porc", "Carne de porc"],
   ["ardei kapia rosu", "Ardei dulci"],
   ["ardei kapia", "Ardei dulci"],
   ["ceai negru", "Ceai plicuri"],
@@ -200,6 +205,28 @@ function canonicalFoodName(rawName) {
     if (best?.score >= 0.72) return best.name;
   }
   return raw.replace(/\s+/g, " ");
+}
+
+function formatMenuText(value) {
+  let text = String(value || "").replace(/\s+/g, " ").trim();
+  const corrections = [
+    [/brînză/gi, "brânză"], [/smîntînă/gi, "smântână"], [/lămâe/gi, "lămâie"],
+    [/grîu/gi, "grâu"], [/pînă/gi, "până"], [/pîrjoală/gi, "pârjoală"],
+    [/naut/gi, "năut"], [/tocanita/gi, "tocănița"], [/friptura/gi, "friptură"],
+    [/supa crema/gi, "supă cremă"], [/fasole\/\s*năut/gi, "Fasole / năut"],
+    [/lamaie/gi, "lămâie"]
+  ];
+  for (const [pattern, replacement] of corrections) {
+    text = text.replace(pattern, (match) => (/^[A-ZĂÂÎȘȚ]/.test(match)
+      ? `${replacement.charAt(0).toLocaleUpperCase("ro-RO")}${replacement.slice(1)}`
+      : replacement));
+  }
+  return text;
+}
+
+function getMenuMealLines(plan = {}) {
+  if (Array.isArray(plan.meals) && plan.meals.length) return plan.meals.map(formatMenuText).filter(Boolean);
+  return String(plan.meal || "").split(/\s*·\s*/).map(formatMenuText).filter(Boolean);
 }
 
 function canonicalFoodKey(name) {
@@ -1735,7 +1762,10 @@ function parseInvoiceText(text) {
 }
 
 function normalizeInvoiceProducts(items) {
-  const normalized = (items || []).map((item) => {
+  const cleanedItems = mergeDuplicateInvoiceItems((items || []).filter((item) =>
+    isLikelyInvoiceProductName(item?.nume || item?.name || "")
+  ));
+  const normalized = cleanedItems.map((item) => {
     const name = canonicalFoodName(item?.nume || item?.name || "");
     const unit = inferredFoodUnit(name, item?.unitate || item?.unit || "kg");
     return { ...item, nume: name, unitate: unit };
@@ -2161,7 +2191,8 @@ document.getElementById("add-shopping-form")?.addEventListener("submit", async (
 
   try {
     const existingPending = shoppingItems.find(
-      (s) => !s.cumparat && !s.taiat && normalizeFoodKey(s.nume) === normalizeFoodKey(name) && s.unitate === unit
+      (s) => s.creat_de !== "NextWeek (40 porții)" && !String(s.creat_de || "").startsWith("MENU2026-2027:") &&
+        !s.cumparat && !s.taiat && normalizeFoodKey(s.nume) === normalizeFoodKey(name) && s.unitate === unit
     );
 
     if (existingPending) {
@@ -2194,15 +2225,16 @@ function renderShoppingList() {
   const clearBoughtBtn = document.getElementById("clear-bought-btn");
   if (!box) return;
 
-  const doneCount = shoppingItems.filter((s) => Boolean(s.cumparat || s.taiat)).length;
-  const remainingCount = shoppingItems.filter((s) => !Boolean(s.cumparat || s.taiat)).length;
+  const doneCount = shoppingItems.filter((s) => Boolean(s.cumparat)).length;
+  const legacyStruckCount = shoppingItems.filter((s) => !s.cumparat && s.taiat).length;
+  const remainingCount = shoppingItems.filter((s) => !Boolean(s.cumparat)).length;
   const pantryShoppingStat = document.getElementById("stat-shopping-count");
   if (pantryShoppingStat) pantryShoppingStat.textContent = String(remainingCount);
   if (summaryEl) {
     summaryEl.textContent = `${doneCount} din ${shoppingItems.length} produse bifate / tăiate`;
   }
   if (clearBoughtBtn) {
-    clearBoughtBtn.classList.toggle("hidden", !isAdmin || doneCount === 0);
+    clearBoughtBtn.classList.toggle("hidden", !isAdmin || doneCount + legacyStruckCount === 0);
   }
 
   box.innerHTML = "";
@@ -2211,37 +2243,28 @@ function renderShoppingList() {
     return;
   }
 
-  const sorted = [...shoppingItems].sort((a, b) => Number(Boolean(a.taiat)) - Number(Boolean(b.taiat)));
+  const sorted = [...shoppingItems].sort((a, b) => Number(Boolean(a.cumparat)) - Number(Boolean(b.cumparat)));
 
   sorted.forEach((item) => {
     const isChecked = Boolean(item.cumparat);
-    const isStruck = Boolean(item.taiat);
+    const isStruck = isChecked;
     const safeId = escapeHtml(item.id);
     box.innerHTML += `
       <div class="my-2 flex min-h-16 items-center justify-between gap-3 rounded-2xl border ${
         isStruck ? "border-slate-800 bg-[#0b1320]/70" : "border-white/[.07] bg-[#0e1828]"
       } px-4 py-3 transition hover:border-orange-500/30">
-        <div class="flex min-w-0 flex-1 items-center gap-3">
-          <input
-            type="checkbox"
-            aria-label="Bifează ${escapeHtml(item.nume)}"
-            ${isChecked ? "checked" : ""}
-            onchange="toggleBought('${safeId}', this.checked)"
-            class="h-6 w-6 shrink-0 cursor-pointer accent-orange-500"
-          />
-          <button
-            type="button"
-            onclick="toggleStrikeItem('${safeId}', ${!isStruck})"
-            class="min-w-0 flex-1 cursor-pointer text-left"
-          >
+        <button type="button" aria-pressed="${isChecked}" aria-label="${isChecked ? "Readu în listă" : "Marchează cumpărat"}: ${escapeHtml(item.nume)}"
+          onclick="toggleBought('${safeId}', ${!isChecked})"
+          class="flex min-w-0 flex-1 cursor-pointer items-center text-left">
+          <span class="min-w-0 flex-1">
             <span class="block truncate text-sm font-medium ${
               isStruck ? "text-slate-400 line-through" : "text-white"
             }">${escapeHtml(item.nume)}</span>
             <span class="mt-0.5 block text-[11px] text-slate-400">
-              ${isStruck ? "Apasă pe produs pentru a scoate tăierea" : "Apasă pe produs pentru a-l tăia"}
+              ${isStruck ? "Atins pentru a readuce în listă" : "Atinge produsul pentru a-l marca"}
             </span>
-          </button>
-        </div>
+          </span>
+        </button>
         <div class="flex shrink-0 items-center gap-2">
           <span class="rounded-xl border border-white/[.07] bg-slate-800/90 px-3 py-1.5 text-xs font-semibold text-orange-200">
             ${Number(item.cantitate)} ${escapeHtml(item.unitate)}
@@ -2537,10 +2560,10 @@ function getMenuDisplayItems(items = []) {
       includedGroups.add(item.alternativeGroup);
       const choices = items.filter((candidate) => candidate.alternativeGroup === item.alternativeGroup);
       rows.push({
-        label: choices.map((choice) => `${choice.name} ${choice.qty40} ${choice.unit}`).join(" sau ")
+        label: choices.map((choice) => `${formatMenuText(choice.name)} ${choice.qty40} ${choice.unit}`).join(" sau ")
       });
     } else {
-      rows.push({ label: `${item.name} ${item.qty40} ${item.unit}` });
+      rows.push({ label: `${formatMenuText(item.name)} ${item.qty40} ${item.unit}` });
     }
   }
   return rows;
@@ -2555,7 +2578,7 @@ function renderDashboardMenu() {
   const dayOffset = weekday >= 1 && weekday <= 5 ? weekday - 1 : 0;
   const nextMeal = getWeekDates(0)[dayOffset];
   if (!nextMeal?.plan) return;
-  mealEl.textContent = nextMeal.plan.meal;
+  mealEl.textContent = getMenuMealLines(nextMeal.plan).join(" · ");
   dateEl.textContent = nextMeal.fullDate;
 }
 
@@ -2566,13 +2589,21 @@ async function loadSavedMenu10Days() {
     if (snap.exists()) {
       const data = snap.data();
       if (data.sourceVersion === MENU_SOURCE_VERSION && Array.isArray(data.days) && data.days.length === 10) {
+        const fixLegacyWeekTwoAnchor = data.refDate === MENU_CYCLE_START && Number(data.refDay) === 1;
         menu10DaysConfig = {
           sourceVersion: MENU_SOURCE_VERSION,
           refDate: data.refDate || MENU_CYCLE_START,
-          refDay: data.refDay || 1,
+          refDay: fixLegacyWeekTwoAnchor ? 6 : Number(data.refDay || 6),
           days: data.days
         };
         shouldMigrate = false;
+        if (fixLegacyWeekTwoAnchor && isAdmin) {
+          await setDoc(
+            doc(db, "setari_aplicatie", "meniu_10_zile"),
+            { refDay: 6, updatedAt: Timestamp.now() },
+            { merge: true }
+          ).catch((err) => console.warn("Referința meniului rămâne corectată local până la sincronizare:", err));
+        }
       }
     } else if (!isAdmin) {
       shouldMigrate = false;
@@ -2670,6 +2701,17 @@ window.renderMenu10Days = () => {
       .join("");
   }
 
+  const shoppingDaysEl = document.getElementById("shopping-menu-days");
+  if (shoppingDaysEl) {
+    shoppingDaysEl.innerHTML = activeWeekDays.map((day, idx) => {
+      const selected = selectedShoppingMenuDays.has(idx);
+      return `<button type="button" aria-pressed="${selected}" onclick="toggleShoppingMenuDay(${idx})"
+        class="min-h-12 rounded-xl border px-1.5 py-2 text-center text-xs font-semibold ${selected ? "border-orange-400/70 bg-orange-500/15 text-orange-200" : "border-slate-700 bg-[#101a2a] text-slate-300"}">
+        <span class="block">${escapeHtml(day.dayShort)}</span><span class="mt-0.5 block text-[10px] opacity-75">${escapeHtml(day.shortDate)}</span>
+      </button>`;
+    }).join("");
+  }
+
   const kickerEl = document.getElementById("day-card-kicker");
   const cardDateEl = document.getElementById("day-card-date");
   const mealTitleEl = document.getElementById("day-meal-title");
@@ -2682,7 +2724,7 @@ window.renderMenu10Days = () => {
   if (cardDateEl) {
     cardDateEl.textContent = activeDay.fullDate.charAt(0).toUpperCase() + activeDay.fullDate.slice(1);
   }
-  if (mealTitleEl) mealTitleEl.textContent = (activeDay.plan.meals || [activeDay.plan.meal]).join("\n");
+  if (mealTitleEl) mealTitleEl.textContent = getMenuMealLines(activeDay.plan).join("\n");
   const displayItems = getMenuDisplayItems(activeDay.plan.items || []);
   if (ingCountEl) ingCountEl.textContent = `${displayItems.length} ${displayItems.length === 1 ? "ingredient" : "ingrediente"}`;
   if (ingListEl) {
@@ -2701,20 +2743,63 @@ window.renderMenu10Days = () => {
   document.getElementById("day-view-mode")?.classList.toggle("hidden", isEditingMenuDay);
   document.getElementById("day-edit-form")?.classList.toggle("hidden", !isEditingMenuDay);
   const editBtn = document.getElementById("toggle-edit-day-btn");
-  if (editBtn) editBtn.textContent = isEditingMenuDay ? "Anulează" : "Editează";
+  if (editBtn) editBtn.textContent = isEditingMenuDay ? "Închide editorul" : "Editează ziua / adaugă preparat";
+  const swapSelect = document.getElementById("menu-swap-target");
+  if (swapSelect) swapSelect.value = String((selectedMenuDayOffset + 1) % 5);
   renderDashboardMenu();
 };
 
+window.toggleShoppingMenuDay = (offset) => {
+  if (selectedShoppingMenuDays.has(offset)) selectedShoppingMenuDays.delete(offset);
+  else selectedShoppingMenuDays.add(offset);
+  window.renderMenu10Days();
+};
+
+window.addMenuMealLine = () => {
+  if (!isAdmin) return;
+  const input = document.getElementById("edit-day-meal");
+  if (!input) return;
+  input.value = `${input.value.trim()}${input.value.trim() ? "\n" : ""}`;
+  input.focus();
+  input.setSelectionRange(input.value.length, input.value.length);
+};
+
+window.swapSelectedMenuDay = async () => {
+  if (!isAdmin) return;
+  const weekDays = selectedMenuWeek === 0 ? getWeekDates(0) : getWeekDates(1);
+  const otherOffset = Number(document.getElementById("menu-swap-target")?.value);
+  const activeDay = weekDays[selectedMenuDayOffset];
+  const otherDay = weekDays[otherOffset];
+  if (!activeDay || !otherDay || activeDay.cycleIdx === otherDay.cycleIdx) return;
+
+  const nextDays = [...menu10DaysConfig.days];
+  [nextDays[activeDay.cycleIdx], nextDays[otherDay.cycleIdx]] = [nextDays[otherDay.cycleIdx], nextDays[activeDay.cycleIdx]];
+  nextDays[activeDay.cycleIdx] = { ...nextDays[activeDay.cycleIdx], dayNum: activeDay.cycleIdx + 1 };
+  nextDays[otherDay.cycleIdx] = { ...nextDays[otherDay.cycleIdx], dayNum: otherDay.cycleIdx + 1 };
+
+  try {
+    await setDoc(doc(db, "setari_aplicatie", "meniu_10_zile"), { ...menu10DaysConfig, days: nextDays }, { merge: true });
+    menu10DaysConfig = { ...menu10DaysConfig, days: nextDays };
+    updateKnownProductsDatalist();
+    window.renderMenu10Days();
+    const targetName = otherDay.dayShort;
+    window.showNotice(`Meniurile de ${activeDay.dayShort} și ${targetName} au fost schimbate.`, "success");
+  } catch (err) {
+    window.showNotice(getFriendlyFirebaseError(err, "Meniul nu a putut fi actualizat."), "error");
+  }
+};
+
 window.toggleEditSelectedMenuDay = () => {
+  if (!isAdmin) return;
   const weekDays = selectedMenuWeek === 0 ? getWeekDates(0) : getWeekDates(1);
   const activeDay = weekDays[selectedMenuDayOffset];
   isEditingMenuDay = !isEditingMenuDay;
   if (isEditingMenuDay && activeDay) {
     const mealInput = document.getElementById("edit-day-meal");
     const ingInput = document.getElementById("edit-day-ingredients");
-    if (mealInput) mealInput.value = activeDay.plan.meal;
+    if (mealInput) mealInput.value = getMenuMealLines(activeDay.plan).join("\n");
     if (ingInput) {
-      ingInput.value = activeDay.plan.items.map((it) => `${it.name} — ${it.qty40} ${it.unit}`).join("\n");
+      ingInput.value = (activeDay.plan.items || []).map((it) => `${formatMenuText(it.name)} — ${it.qty40} ${it.unit}`).join("\n");
     }
   }
   window.renderMenu10Days();
@@ -2722,53 +2807,85 @@ window.toggleEditSelectedMenuDay = () => {
 
 document.getElementById("day-edit-form")?.addEventListener("submit", async (e) => {
   e.preventDefault();
+  if (!isAdmin) return;
   const weekDays = selectedMenuWeek === 0 ? getWeekDates(0) : getWeekDates(1);
   const activeDay = weekDays[selectedMenuDayOffset];
   if (!activeDay) return;
 
-  const meal = document.getElementById("edit-day-meal")?.value.trim() || "";
+  const meals = (document.getElementById("edit-day-meal")?.value || "")
+    .split(/\r?\n/).map(formatMenuText).filter(Boolean);
+  const meal = meals.join(" · ");
   const lines = (document.getElementById("edit-day-ingredients")?.value || "")
     .split(/\r?\n/)
     .map((l) => l.trim())
     .filter(Boolean);
+  const sourceItems = activeDay.plan.items || [];
 
   const parsedItems = lines
     .map((line) => {
       const m = line.match(/^(.+?)\s*[—:-]\s*(\d+(?:[.,]\d+)?)\s*(kg|l|buc)$/i);
       if (!m) return null;
-      return {
-        name: m[1].trim(),
+      const item = {
+        name: formatMenuText(m[1]),
         qty40: parseFloat(m[2].replace(",", ".")),
         unit: m[3].toLowerCase() === "l" ? "L" : m[3].toLowerCase() === "buc" ? "buc" : "kg"
       };
+      const originalItem = sourceItems.find((existing) =>
+        canonicalFoodKey(existing.name) === canonicalFoodKey(item.name) && (existing.unit || "kg") === item.unit
+      );
+      return originalItem?.alternativeGroup ? { ...item, alternativeGroup: originalItem.alternativeGroup } : item;
     })
-    .filter(Boolean);
+    .filter((item) => item && item.name && item.qty40 > 0);
 
-  if (!meal || !parsedItems.length) {
+  if (!meal || !parsedItems.length || parsedItems.length !== lines.length) {
     return window.showNotice("Scrie preparatul și cel puțin un ingredient valid (ex.: Cartofi — 4.4 kg).", "error");
   }
 
-  menu10DaysConfig.days[activeDay.cycleIdx] = {
+  const nextDays = [...menu10DaysConfig.days];
+  nextDays[activeDay.cycleIdx] = {
     dayNum: activeDay.cycleIdx + 1,
+    meals,
     meal,
     items: parsedItems
   };
 
-  isEditingMenuDay = false;
   try {
-    await setDoc(doc(db, "setari_aplicatie", "meniu_10_zile"), menu10DaysConfig, { merge: true });
+    await setDoc(doc(db, "setari_aplicatie", "meniu_10_zile"), { ...menu10DaysConfig, days: nextDays }, { merge: true });
   } catch (err) {
     window.showNotice(getFriendlyFirebaseError(err, "Meniul nu a putut fi sincronizat."), "error");
     return;
   }
+  menu10DaysConfig = { ...menu10DaysConfig, days: nextDays };
+  isEditingMenuDay = false;
   updateKnownProductsDatalist();
   window.renderMenu10Days();
   window.showNotice(`Ziua ${activeDay.cycleIdx + 1} din meniu a fost salvată!`, "success");
 });
 
+function localMenuDateKey(date) {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+}
+
+function stableShoppingId(value) {
+  let hash = 2166136261;
+  for (const char of String(value)) hash = Math.imul(hash ^ char.charCodeAt(0), 16777619);
+  return (hash >>> 0).toString(36);
+}
+
 window.genereazaNextWeekDinMeniu10Zile = async () => {
-  if (!isAdmin) return;
-  const nextWeekDays = getWeekDates(1);
+  if (!isAdmin || isGeneratingMenuShoppingList) return;
+  const weekDays = selectedMenuWeek === 0 ? getWeekDates(0) : getWeekDates(1);
+  const plannedDays = weekDays.filter((_, idx) => selectedShoppingMenuDays.has(idx));
+  if (!plannedDays.length) return window.showNotice("Alege cel puțin o zi pentru lista Metro.", "error");
+
+  isGeneratingMenuShoppingList = true;
+  const generateBtn = document.getElementById("menu-generate-list-btn");
+  const oldButtonText = generateBtn?.textContent;
+  if (generateBtn) {
+    generateBtn.disabled = true;
+    generateBtn.textContent = "Se recalculează…";
+  }
+
   const requirements = new Map();
   const alternatives = new Map();
   const addRequirement = (item) => {
@@ -2780,84 +2897,97 @@ window.genereazaNextWeekDinMeniu10Zile = async () => {
     requirements.set(key, entry);
   };
 
-  for (const plannedDay of nextWeekDays) {
-    const dayGroups = new Map();
-    for (const item of plannedDay.plan?.items || []) {
-      if (item.alternativeGroup) {
-        const group = dayGroups.get(item.alternativeGroup) || [];
-        group.push(item);
-        dayGroups.set(item.alternativeGroup, group);
-      } else {
-        addRequirement(item);
+  try {
+    const [pantrySnapshot, shoppingSnapshot] = await Promise.all([
+      getDocs(collection(db, "provizii")),
+      getDocs(collection(db, "lista_cumparaturi"))
+    ]);
+    const currentLots = pantrySnapshot.docs.map((entry) => entry.data());
+    const allItems = shoppingSnapshot.docs.map((entry) => ({ id: entry.id, ...entry.data() }));
+    const stockFor = (name, unit) => currentLots
+      .filter((lot) => canonicalFoodKey(lot.nume) === canonicalFoodKey(name) && (lot.unitate || "kg") === unit)
+      .reduce((total, lot) => total + Number(lot.cantitate_ramasa || 0), 0);
+
+    for (const plannedDay of plannedDays) {
+      const dayGroups = new Map();
+      for (const item of plannedDay.plan?.items || []) {
+        if (item.alternativeGroup) {
+          const group = dayGroups.get(item.alternativeGroup) || [];
+          group.push(item);
+          dayGroups.set(item.alternativeGroup, group);
+        } else {
+          addRequirement(item);
+        }
+      }
+      for (const [groupId, items] of dayGroups) alternatives.set(`${plannedDay.cycleIdx + 1}-${groupId}`, items);
+    }
+
+    for (const options of alternatives.values()) {
+      const ranked = options.map((item, index) => {
+        const stock = stockFor(item.name, item.unit || inferredFoodUnit(item.name));
+        const needed = Number(item.qty40 || 0);
+        return { item, index, coverage: needed > 0 ? Math.min(1, stock / needed) : 0 };
+      }).sort((a, b) => b.coverage - a.coverage || a.index - b.index);
+      if (ranked[0]) addRequirement(ranked[0].item);
+    }
+
+    const dateKeys = plannedDays.map((day) => localMenuDateKey(day.date));
+    const marker = `MENU2026-2027:${dateKeys.join("_")}`;
+    const periodId = stableShoppingId(dateKeys.join("|"));
+    const generated = allItems.filter((item) =>
+      item.creat_de === "NextWeek (40 porții)" || String(item.creat_de || "").startsWith("MENU2026-2027:")
+    );
+    const currentGenerated = generated.filter((item) => item.creat_de === marker);
+    const manualItems = allItems.filter((item) =>
+      item.creat_de !== "NextWeek (40 porții)" && !String(item.creat_de || "").startsWith("MENU2026-2027:")
+    );
+    const keyFor = (item) => `${canonicalFoodKey(item.nume)}|${item.unitate || "kg"}`;
+    const currentByKey = new Map();
+    for (const item of currentGenerated) {
+      const key = keyFor(item);
+      const rows = currentByKey.get(key) || [];
+      rows.push(item);
+      currentByKey.set(key, rows);
+    }
+
+    const batch = writeBatch(db);
+    let changeCount = 0;
+    for (const item of generated) {
+      if (item.creat_de !== marker) {
+        batch.delete(doc(db, "lista_cumparaturi", item.id));
+        changeCount++;
       }
     }
-    for (const [groupId, items] of dayGroups) {
-      alternatives.set(`${plannedDay.cycleIdx + 1}-${groupId}`, items);
-    }
-  }
 
-  const stockFor = (name, unit) => allProvizii
-    .filter((lot) => canonicalFoodKey(lot.nume) === canonicalFoodKey(name) && (lot.unitate || "kg") === unit)
-    .reduce((total, lot) => total + Number(lot.cantitate_ramasa || 0), 0);
-
-  for (const options of alternatives.values()) {
-    const ranked = options.map((item, index) => {
-      const stock = stockFor(item.name, item.unit);
-      const needed = Number(item.qty40 || 0);
-      return { item, index, coverage: needed > 0 ? Math.min(1, stock / needed) : 0 };
-    }).sort((a, b) => b.coverage - a.coverage || a.index - b.index);
-    if (ranked[0]) addRequirement(ranked[0].item);
-  }
-
-  const weekStart = nextWeekDays[0].date;
-  const dateKey = `${weekStart.getFullYear()}-${String(weekStart.getMonth() + 1).padStart(2, "0")}-${String(weekStart.getDate()).padStart(2, "0")}`;
-  const marker = `MENU2026-2027:${dateKey}`;
-  const generated = shoppingItems.filter((item) =>
-    item.creat_de === "NextWeek (40 porții)" || String(item.creat_de || "").startsWith("MENU2026-2027:")
-  );
-  const oldGenerated = generated.filter((item) => item.creat_de !== marker);
-  const currentGenerated = generated.filter((item) => item.creat_de === marker);
-
-  try {
-    await Promise.all(oldGenerated.map((item) => deleteDoc(doc(db, "lista_cumparaturi", item.id))));
-
-    let addedCount = 0;
     const validKeys = new Set(requirements.keys());
     for (const [key, req] of requirements) {
+      const rows = currentByKey.get(key) || [];
+      const boughtRows = rows.filter((item) => item.cumparat);
+      const boughtQty = boughtRows.reduce((total, item) => total + Number(item.cantitate || 0), 0);
+      const manualQty = manualItems
+        .filter((item) => keyFor(item) === key)
+        .reduce((total, item) => total + Number(item.cantitate || 0), 0);
       const inStock = stockFor(req.name, req.unit);
-      const manualPending = shoppingItems
-        .filter((item) => item.creat_de !== "NextWeek (40 porții)" && !String(item.creat_de || "").startsWith("MENU2026-2027:") && !item.cumparat && !item.taiat)
-        .filter((item) => `${canonicalFoodKey(item.nume)}|${item.unitate || "kg"}` === key)
-        .reduce((total, item) => total + Number(item.cantitate || 0), 0);
-      const boughtThisWeek = currentGenerated
-        .filter((item) => (item.cumparat || item.taiat) && `${canonicalFoodKey(item.nume)}|${item.unitate || "kg"}` === key)
-        .reduce((total, item) => total + Number(item.cantitate || 0), 0);
-      const deficit = Number(Math.max(0, req.needed - inStock - manualPending - boughtThisWeek).toFixed(3));
-      const pending = currentGenerated.find((item) =>
-        !item.cumparat && !item.taiat && `${canonicalFoodKey(item.nume)}|${item.unitate || "kg"}` === key
-      );
+      const deficit = Number(Math.max(0, req.needed - inStock - manualQty - boughtQty).toFixed(3));
+      const itemHash = stableShoppingId(`${key}|${periodId}`);
+      const completedId = `menu_${itemHash}_done`;
+      const pendingId = `menu_${itemHash}_pending`;
 
-      if (deficit <= 0) {
-        if (pending) {
-          await deleteDoc(doc(db, "lista_cumparaturi", pending.id));
-          addedCount++;
-        }
-        continue;
+      if (boughtRows.length) {
+        const doneQty = Number(boughtQty.toFixed(3));
+        batch.set(doc(db, "lista_cumparaturi", completedId), {
+          nume: req.name,
+          cantitate: doneQty,
+          unitate: req.unit,
+          cumparat: true,
+          taiat: false,
+          creat_de: marker
+        });
+        changeCount++;
       }
 
-      if (pending) {
-        const oldQty = Number(pending.cantitate || 0);
-        if (Math.abs(oldQty - deficit) >= 0.001 || pending.nume !== req.name) {
-          await updateDoc(doc(db, "lista_cumparaturi", pending.id), {
-            nume: req.name,
-            cantitate: deficit,
-            unitate: req.unit,
-            creat_de: marker
-          });
-          addedCount++;
-        }
-      } else {
-        await addDoc(collection(db, "lista_cumparaturi"), {
+      if (deficit > 0) {
+        batch.set(doc(db, "lista_cumparaturi", pendingId), {
           nume: req.name,
           cantitate: deficit,
           unitate: req.unit,
@@ -2865,28 +2995,45 @@ window.genereazaNextWeekDinMeniu10Zile = async () => {
           taiat: false,
           creat_de: marker
         });
-        addedCount++;
+        changeCount++;
+      }
+
+      const keepIds = new Set([
+        ...(boughtRows.length ? [completedId] : []),
+        ...(deficit > 0 ? [pendingId] : [])
+      ]);
+      for (const row of rows) {
+        if (!keepIds.has(row.id)) {
+          batch.delete(doc(db, "lista_cumparaturi", row.id));
+          changeCount++;
+        }
       }
     }
 
     for (const item of currentGenerated) {
-      const key = `${canonicalFoodKey(item.nume)}|${item.unitate || "kg"}`;
-      if (!validKeys.has(key)) {
-        await deleteDoc(doc(db, "lista_cumparaturi", item.id));
-        addedCount++;
+      if (!validKeys.has(keyFor(item))) {
+        batch.delete(doc(db, "lista_cumparaturi", item.id));
+        changeCount++;
       }
     }
 
-    const weekLabel = `${nextWeekDays[0].date.toLocaleDateString("ro-RO", { day: "numeric", month: "short" })}–${nextWeekDays[4].date.toLocaleDateString("ro-RO", { day: "numeric", month: "short" })}`;
+    if (changeCount) await batch.commit();
+    const datesLabel = plannedDays.map((day) => `${day.dayShort} ${day.shortDate}`).join(" + ");
     window.showNotice(
-      addedCount
-        ? `Lista pentru ${weekLabel} a fost actualizată după meniu și stocul din cămară.`
-        : `Pentru ${weekLabel}, cămara acoperă toate ingredientele din meniu.`,
+      changeCount
+        ? `Lista pentru ${datesLabel} a fost recalculată după meniu și cămară, fără să dubleze cantitățile.`
+        : `Lista pentru ${datesLabel} este deja actualizată.`,
       "success"
     );
     window.switchTab("cumparaturi");
   } catch (err) {
     window.showNotice(getFriendlyFirebaseError(err, "Eroare la calcularea cumpărăturilor."), "error");
+  } finally {
+    isGeneratingMenuShoppingList = false;
+    if (generateBtn) {
+      generateBtn.disabled = false;
+      generateBtn.textContent = oldButtonText || "🛒 Actualizează lista pentru zilele alese";
+    }
   }
 };
 

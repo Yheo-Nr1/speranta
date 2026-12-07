@@ -246,6 +246,9 @@ async function sendFcmMessage(projectId, accessToken, token, title, body, tab) {
         apns: { payload: { aps: { sound: "default" } } },
         webpush: {
           headers: { TTL: "86400" },
+          notification: {
+            icon: "https://depozit-speranta.teo-speranta-push.workers.dev/icons/icon-192.png"
+          },
           fcmOptions: { link: "https://speranta-nine.vercel.app/?tab=cumparaturi" }
         }
       }

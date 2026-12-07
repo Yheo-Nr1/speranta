@@ -39,16 +39,14 @@ const invoiceSchema = {
   required: ["items"]
 };
 
-const PROMPT_TEXT = `Analyze this supplier invoice image (such as Metro Cash & Carry).
-Extract EVERY product row from top to bottom, including brand-new or unfamiliar products never seen before.
+const PROMPT_TEXT = `Read the item table on this supplier invoice image (often Metro Cash & Carry).
+Return only edible products that appear as actual purchased rows in the item table. The table has columns for product name, sold unit, quantity, and prices.
+Never return text from the seller or buyer address, bank/account details, invoice headings, barcode-only rows, column headings, unit/price labels, discounts, tax, totals, payment details, signatures, or stamps as products. In particular, phrases such as "Cash & Carry", "Chisinau", "Victoriabank", "Vanz. amb", "Pret unitar", "colet fara TVA", "TVA", and "Total" are not products.
 Rules:
-1. Remove OCR noise, checkmarks (V, Vo, ✓), leading codes/weights, and trailing punctuation; format product names cleanly in Romanian with proper capitalization and diacritics.
-2. If the same product appears multiple times with the same unit, SUM their quantities into a single item.
-3. Return accurate quantities in "kg", "L", or "buc":
-   - Weighed KG items -> exact weight in kg.
-   - Egg packs like M10 -> multiply pack count by pack size in "buc" (e.g., 2 packs of M10 = 20 buc).
-   - Unit/pack items (BU, PA, IM) -> actual unit/pack count in "buc" unless clearly bulk weight/volume in kg or L.
-4. Never invent items missing from the invoice.`;
+1. For each real item row, read the product name and the quantity from that same row. Ignore handwritten checkmarks and leading barcode numbers. Preserve unfamiliar food names when they are clearly product descriptions.
+2. If a row is not clearly a food product, omit it instead of guessing. Never use a price, barcode, row number, or package label as a product quantity.
+3. Return quantities in "kg", "L", or "buc": weighed KG rows use the exact weight; readable gram or milliliter package sizes may be converted to kg or L; eggs sold in packs use the pack count multiplied by the egg count only when that count is printed in the product name; BU, PA, and IM rows use the number of packages in "buc" unless the printed pack size gives a clear weight or volume.
+4. Keep repeated product rows separate in the response; the app will combine matching names and units. Never invent an item or quantity.`;
 
 function isTransientBusyError(err) {
   const status = err?.status || err?.code || "";

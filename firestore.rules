@@ -42,6 +42,19 @@ service cloud.firestore {
       );
     }
 
+    function isBuyer() {
+      return signedIn() && request.auth.uid == 'mkY9lWb4iXThE0IVkU1V9JfxU3Z2';
+    }
+
+    function validShoppingItem(data) {
+      return data.keys().hasOnly(['nume', 'cantitate', 'unitate', 'cumparat', 'taiat', 'creat_de']) &&
+        data.nume is string && data.nume.size() > 0 && data.nume.size() <= 120 &&
+        data.cantitate is number && data.cantitate > 0 && data.cantitate <= 100000 &&
+        data.unitate in ['kg', 'L', 'buc'] &&
+        data.cumparat is bool && data.taiat is bool &&
+        data.creat_de is string && data.creat_de.size() <= 120;
+    }
+
     function validProfileFields(data) {
       return data.keys().hasOnly(['email', 'nume', 'rol', 'actualizat_de', 'actualizat_la']) &&
         data.rol is string && data.rol in ['admin', 'manager', 'cumparaturi'] &&
@@ -101,9 +114,12 @@ service cloud.firestore {
       allow read, write: if isManager();
     }
     match /lista_cumparaturi/{document=**} {
-      allow read, create: if signedIn();
+      allow read: if isManager() || isBuyer();
+      allow create: if isManager() || (isBuyer() && validShoppingItem(request.resource.data));
       allow update: if isManager() ||
-        (signedIn() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['cumparat']));
+        (isBuyer() &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['cumparat']) &&
+          request.resource.data.cumparat is bool);
       allow delete: if isManager();
     }
     match /setari_aplicatie/{document=**} {
