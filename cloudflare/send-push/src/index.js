@@ -196,8 +196,15 @@ async function queryDeviceTokens(projectId, idToken, role, uid, limit) {
   }
   const rows = await result.json().catch(() => []);
   return rows
-    .map((row) => row?.document?.fields?.fcmToken?.stringValue)
-    .filter((token) => typeof token === "string" && token.length > 20);
+    .map((row) => {
+      const name = row?.document?.name || "";
+      const documentId = name.split("/").pop();
+      const token = row?.document?.fields?.fcmToken?.stringValue;
+      return /^(?:manager|cumparator)_[A-Za-z0-9_-]{8,100}$/.test(documentId)
+        ? { documentId, token }
+        : null;
+    })
+    .filter(Boolean);
 }
 
 async function getBuyerTokens(projectId, idToken, env) {
@@ -206,8 +213,24 @@ async function getBuyerTokens(projectId, idToken, env) {
     queryDeviceTokens(projectId, idToken, "cumparator", env.BUYER_UID, MAX_DEVICE_TOKENS),
     queryDeviceTokens(projectId, idToken, "manager", env.MANAGER_UID, MAX_MANAGER_TOKENS)
   ]);
-  const managerTokenSet = new Set(managerTokens);
-  return [...new Set(buyerTokens)].filter((token) => !managerTokenSet.has(token));
+  const managerTokenSet = new Set(managerTokens.map(({ token }) => token));
+  const buyerTokenMap = new Map();
+  for (const record of buyerTokens) {
+    if (managerTokenSet.has(record.token)) continue;
+    const existing = buyerTokenMap.get(record.token) || { token: record.token, documentIds: [] };
+    existing.documentIds.push(record.documentId);
+    buyerTokenMap.set(record.token, existing);
+  }
+  return [...buyerTokenMap.values()];
+}
+
+async function deleteBuyerDeviceToken(projectId, idToken, documentId) {
+  if (!/^cumparator_[A-Za-z0-9_-]{8,100}$/.test(documentId)) return false;
+  const endpoint = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/databases/(default)/documents/dispozitive_push/${encodeURIComponent(documentId)}`;
+  const result = await fetch(endpoint, { method: "DELETE", headers: { Authorization: `Bearer ${idToken}` } });
+  if (result.ok || result.status === 404) return true;
+  console.error("Firestore stale buyer token cleanup failed:", result.status);
+  return false;
 }
 
 async function sendFcmMessage(projectId, accessToken, token, title, body, tab) {
@@ -234,11 +257,11 @@ async function sendFcmMessage(projectId, accessToken, token, title, body, tab) {
       }
     })
   });
-  if (result.ok) return true;
+  if (result.ok) return { ok: true };
   const data = await result.json().catch(() => ({}));
   const code = data?.error?.details?.find((detail) => detail?.errorCode)?.errorCode || data?.error?.status || result.status;
-  console.error("FCM send failed:", code);
-  return false;
+  console.error("FCM send failed:", code, result.status);
+  return { ok: false, code, status: result.status };
 }
 
 export default {
@@ -279,11 +302,26 @@ export default {
       }
 
       const accessToken = await getGoogleAccessToken(env);
-      const results = await Promise.all(tokens.map((token) =>
-        sendFcmMessage(env.FIREBASE_PROJECT_ID, accessToken, token, title, body, tab)
+      const results = await Promise.all(tokens.map((target) =>
+        sendFcmMessage(env.FIREBASE_PROJECT_ID, accessToken, target.token, title, body, tab)
       ));
-      const sentCount = results.filter(Boolean).length;
-      if (!sentCount) throw new HttpError(502, "Firebase nu a putut trimite notificarea către niciun dispozitiv.");
+      const staleEntries = results
+        .map((result, index) => ({ result, target: tokens[index] }))
+        .filter(({ result }) => !result.ok && result.code === "UNREGISTERED");
+      if (staleEntries.length) {
+        await Promise.all(staleEntries.flatMap(({ target }) =>
+          target.documentIds.map((documentId) =>
+            deleteBuyerDeviceToken(env.FIREBASE_PROJECT_ID, bearer[1], documentId)
+          )
+        ));
+      }
+      const sentCount = results.filter((result) => result.ok).length;
+      if (!sentCount) {
+        if (staleEntries.length) {
+          throw new HttpError(410, "Tokenul de notificări de pe telefonul cumpărătorului a expirat și a fost eliminat. Închide și redeschide aplicația pe telefonul lui Vlad, apoi încearcă din nou.");
+        }
+        throw new HttpError(502, "Firebase nu a putut trimite notificarea către niciun dispozitiv.");
+      }
 
       return jsonResponse({ ok: true, sentCount }, 200, origin);
     } catch (error) {

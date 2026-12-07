@@ -373,7 +373,20 @@ async function ensureNativePushListeners() {
 
   await NATIVE_PUSH.addListener("registration", async ({ value }) => {
     const request = nativeRegistrationPending;
-    if (!request) return;
+    if (!request) {
+      const user = auth.currentUser;
+      const role = user?.uid === FIXED_ACCOUNT_ROLES.manager.uid ? "manager"
+        : user?.uid === FIXED_ACCOUNT_ROLES.buyer.uid ? "cumparator" : null;
+      if (!user || !role) return;
+      let saved = false;
+      try {
+        saved = await persistPushTokenForRole(role, value, user.uid);
+      } catch (err) {
+        console.warn("Tokenul push reînnoit nu a putut fi salvat:", err);
+      }
+      if (saved) await updatePushOptInCard();
+      return;
+    }
     let registered = false;
     try {
       if (auth.currentUser?.uid === request.uid) {

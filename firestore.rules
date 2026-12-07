@@ -94,7 +94,7 @@ service cloud.firestore {
         (resource.data.role == 'manager' &&
           resource.data.uid == 'utcmfzN2aWhshffi3J6rBAWc33s1')
       );
-      allow delete: if false;
+      allow delete: if request.auth != null && request.auth.uid == 'utcmfzN2aWhshffi3J6rBAWc33s1' && resource.data.role == 'cumparator' && resource.data.uid == 'mkY9lWb4iXThE0IVkU1V9JfxU3Z2' && deviceKey.matches('^cumparator_[A-Za-z0-9_-]{8,100}$');
     }
 
     match /provizii/{document=**} {
