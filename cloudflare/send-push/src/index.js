@@ -11,7 +11,6 @@ const ALLOWED_ORIGINS = new Set([
 const FCM_SCOPE = "https://www.googleapis.com/auth/firebase.messaging";
 const FCM_CHANNEL_ID = "depozit-updates";
 const MAX_DEVICE_TOKENS = 45;
-const MAX_MANAGER_TOKENS = 500;
 
 let cachedAccessToken = "";
 let cachedAccessTokenExpiry = 0;
@@ -200,7 +199,7 @@ async function queryDeviceTokens(projectId, idToken, role, uid, limit) {
       const name = row?.document?.name || "";
       const documentId = name.split("/").pop();
       const token = row?.document?.fields?.fcmToken?.stringValue;
-      return /^(?:manager|cumparator)_[A-Za-z0-9_-]{8,100}$/.test(documentId)
+      return /^cumparator_[A-Za-z0-9_-]{8,100}$/.test(documentId) && typeof token === "string" && token.length > 20
         ? { documentId, token }
         : null;
     })
@@ -208,15 +207,10 @@ async function queryDeviceTokens(projectId, idToken, role, uid, limit) {
 }
 
 async function getBuyerTokens(projectId, idToken, env) {
-  if (!env.BUYER_UID || !env.MANAGER_UID) throw new Error("push_target_uids_missing");
-  const [buyerTokens, managerTokens] = await Promise.all([
-    queryDeviceTokens(projectId, idToken, "cumparator", env.BUYER_UID, MAX_DEVICE_TOKENS),
-    queryDeviceTokens(projectId, idToken, "manager", env.MANAGER_UID, MAX_MANAGER_TOKENS)
-  ]);
-  const managerTokenSet = new Set(managerTokens.map(({ token }) => token));
+  if (!env.BUYER_UID) throw new Error("push_target_uids_missing");
+  const buyerTokens = await queryDeviceTokens(projectId, idToken, "cumparator", env.BUYER_UID, MAX_DEVICE_TOKENS);
   const buyerTokenMap = new Map();
   for (const record of buyerTokens) {
-    if (managerTokenSet.has(record.token)) continue;
     const existing = buyerTokenMap.get(record.token) || { token: record.token, documentIds: [] };
     existing.documentIds.push(record.documentId);
     buyerTokenMap.set(record.token, existing);
